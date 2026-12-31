@@ -2,9 +2,8 @@ import {
   buildStarLayout,
   MILKY_WAY_CORE_DIR,
   MILKY_WAY_NORMAL,
-} from "./stars-layout.js?v=20261231v7";
-import { Canvas2DBackend } from "./canvas-fallback.js?v=20261231v7";
-import { buildPlanetAtlasData } from "./planet-textures.js?v=20261231v7";
+} from "./stars-layout.js?v=20261231v8";
+import { Canvas2DBackend } from "./canvas-fallback.js?v=20261231v8";
 
 // ---------- Minimal column-major mat4 math ----------
 function mat4Perspective(out, fovRad, aspect, near, far) {
@@ -99,7 +98,7 @@ function createProgram(gl, vsSrc, fsSrc) {
 
 // ---------- GLSL Shaders ----------
 
-// 1. Deep Photorealistic Milky Way with Domain-Warped Filaments, Barnard Dark Dust Rifts & H-II Emission Pockets
+// 1. Lightweight Deep Milky Way with Filaments, Barnard Dark Dust Rifts & Golden Core
 const NEBULA_VS = `
   attribute vec2 aPos;
   varying vec2 vUv;
@@ -163,33 +162,29 @@ const NEBULA_FS = `
     float coreDot = max(0.0, dot(dir, uMwCore));
 
     vec2 skyUv = vec2(atan(dir.z, dir.x) * 1.85, asin(clamp(galLat, -1.0, 1.0)) * 3.1);
-    float slow = uTime * 0.005;
+    float slow = uTime * 0.004;
 
-    // Lightweight domain-warped filaments (keeps WebGL smooth & crash-free on mobile GPUs)
     vec2 warp = vec2(
       noise2(skyUv * 1.6 + vec2(slow, 1.2)),
       noise2(skyUv * 1.6 + vec2(5.2, -slow))
     ) - 0.5;
 
-    float filaments = fbm2(skyUv * 2.3 + warp * 1.5);
-    float fineCloud = fbm2(skyUv * 4.6 - warp * 1.1 + vec2(2.4, 1.1));
-    float riftA = fbm2(skyUv * vec2(2.5, 5.2) + warp * 0.85);
-    float riftB = noise2(skyUv * vec2(5.0, 8.6) + vec2(4.2, -1.7));
+    float filaments = fbm2(skyUv * 2.2 + warp * 1.4);
+    float fineCloud = noise2(skyUv * 4.5 - warp * 1.1 + vec2(2.4, 1.1));
+    float riftA = noise2(skyUv * vec2(2.6, 5.2) + warp * 0.85);
 
     float bandWide = exp(-galLat * galLat * 12.0);
-    float bandSpine = exp(-galLat * galLat * 48.0);
+    float bandSpine = exp(-galLat * galLat * 46.0);
     float coreBulge = pow(coreDot, 2.4) * exp(-galLat * galLat * 10.5);
 
-    // Dual Barnard dark dust lanes carving deep contrast straight across the golden core
     float laneCenter = (riftA - 0.5) * 0.14;
     float laneMain = exp(-pow((galLat - laneCenter) * 16.5, 2.0)) * smoothstep(0.32, 0.74, fineCloud);
-    float laneFine = exp(-pow((galLat + (riftB - 0.5) * 0.22) * 26.0, 2.0)) * smoothstep(0.45, 0.85, riftA);
-    float dustCarve = 1.0 - clamp(laneMain * 0.68 + laneFine * 0.34, 0.0, 0.78) * smoothstep(0.14, 0.9, bandWide + coreBulge);
+    float dustCarve = 1.0 - clamp(laneMain * 0.65, 0.0, 0.72) * smoothstep(0.14, 0.9, bandWide + coreBulge);
 
     vec3 deepVoid = vec3(0.008, 0.012, 0.036);
-    vec3 outerBlue = vec3(0.052, 0.092, 0.235);
+    vec3 outerBlue = vec3(0.052, 0.094, 0.24);
     vec3 violetArm = vec3(0.145, 0.078, 0.205);
-    vec3 tealHint = vec3(0.075, 0.165, 0.215);
+    vec3 tealHint = vec3(0.072, 0.165, 0.22);
     vec3 h2Rose = vec3(0.32, 0.105, 0.185);
     vec3 goldCore = vec3(0.46, 0.29, 0.19);
     vec3 ivoryCore = vec3(0.56, 0.42, 0.30);
@@ -197,28 +192,20 @@ const NEBULA_FS = `
     float audioLift = 1.0 + uAudioBass * 0.16 + uAudioShimmer * 0.08;
     vec3 col = deepVoid;
     col += outerBlue * smoothstep(0.20, 0.84, filaments) * bandWide * 0.74 * audioLift;
-    col += violetArm * smoothstep(0.32, 0.92, fineCloud) * bandWide * 0.48;
-    // Wispy teal reflection pocket along arm edges
-    col += tealHint * smoothstep(0.52, 0.94, filaments * (1.0 - fineCloud) * 1.9) * bandWide * 0.34;
-    // Dense ionized star-cloud spine
+    col += violetArm * smoothstep(0.32, 0.92, fineCloud) * bandWide * 0.46;
+    col += tealHint * smoothstep(0.52, 0.94, filaments * (1.0 - fineCloud) * 1.9) * bandWide * 0.32;
     vec3 spineTint = mix(outerBlue * 1.5, goldCore, smoothstep(0.12, 0.85, coreDot));
     col += spineTint * bandSpine * smoothstep(0.26, 0.88, filaments * 0.6 + fineCloud * 0.5) * 0.58 * audioLift;
-    // Luminous Sagittarius golden galactic bulge
     col += mix(goldCore, ivoryCore, smoothstep(0.35, 0.92, filaments)) * coreBulge * (0.48 + 0.45 * fineCloud) * audioLift;
-    // H-II dusty-rose star-forming knots
-    col += h2Rose * smoothstep(0.56, 0.96, filaments * fineCloud * 1.95) * bandWide * 0.42;
-
-    // Carve Barnard dark dust rifts for authentic astrophotography 3D depth!
+    col += h2Rose * smoothstep(0.56, 0.96, filaments * fineCloud * 1.95) * bandWide * 0.40;
     col *= dustCarve;
 
-    // Subtle rose-champagne radiance blooming ONLY as you reach the Heart of the galaxy
     float centerGlow = exp(-dot(vUv * vec2(uAspect, 1.0), vUv * vec2(uAspect, 1.0)) * 0.82);
     col += vec3(0.13, 0.052, 0.094) * centerGlow * (0.12 + uHeartReveal * (0.98 + uAudioBass * 0.25));
 
     float vig = 1.0 - smoothstep(0.66, 1.8, length(vUv));
     col *= 0.82 + 0.18 * vig;
-    float dither = (hash21(gl_FragCoord.xy) - 0.5) * 0.004;
-    gl_FragColor = vec4(max(col + dither, 0.0), 1.0);
+    gl_FragColor = vec4(max(col, 0.0), 1.0);
   }
 `;
 
@@ -293,7 +280,7 @@ const DUST_FS = `
   }
 `;
 
-// 3. Interactive memory stars (1,405 photos + 36 bright golden Favorite stars!)
+// 3. Interactive memory stars (1,405 photos + 36 bright champagne-gold Favorite stars!)
 const STAR_VS = `
   precision highp float;
   attribute vec3 aPos;
@@ -322,15 +309,6 @@ const STAR_VS = `
   varying float vSpark;
 
   void main() {
-    if (aFav > 0.5) {
-      gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
-      gl_PointSize = 0.0;
-      vColor = vec3(0.0);
-      vAlpha = 0.0;
-      vHighlight = 0.0;
-      vSpark = 0.0;
-      return;
-    }
     vec4 clip = uVP * vec4(aPos, 1.0);
     gl_Position = clip;
 
@@ -338,27 +316,32 @@ const STAR_VS = `
     float isSelect = 1.0 - step(0.5, abs(aIndex - uSelectIdx));
     float hl = max(isHover, isSelect);
 
-    float yearMatch = uActiveYear < 1.0 ? 1.0 : (1.0 - step(0.5, abs(aYear - uActiveYear)));
+    float filterMatch = uActiveYear < -0.5
+      ? aFav
+      : (uActiveYear < 1.0 ? 1.0 : (1.0 - step(0.5, abs(aYear - uActiveYear))));
+
     float dist = max(clip.w, 6.0);
-    float twSpeed = 1.1 + mod(aPhase * 1.9, 1.5);
+    float twSpeed = mix(1.1 + mod(aPhase * 1.9, 1.5), 1.65, aFav);
     float tw = 0.74 + 0.26 * sin(uTime * twSpeed + aPhase * 3.14159);
 
     float beat = aGroup * uHeartReveal * (0.08 * pow(0.5 + 0.5 * sin(uTime * 1.2 - length(aPos.xy) * 0.14), 3.0));
     float groupScale = mix(1.0 - uHeartReveal * 0.22, 0.52 + uHeartReveal * 0.42, aGroup);
+    float favScale = mix(1.0, 1.54 + uAudioBass * 0.28, aFav);
     float scaleFactor = (uHeight / dist) * 0.44;
-    float basePt = aSize * groupScale * scaleFactor * (0.86 + 0.28 * uDpr * 0.5);
+    float basePt = aSize * groupScale * favScale * scaleFactor * (0.86 + 0.28 * uDpr * 0.5);
     float boosted = basePt * (1.0 + beat * 1.4) + hl * (16.0 * uDpr);
 
-    float minPt = mix(2.6, 1.8, aGroup) * uDpr * 0.75;
-    float maxPt = mix(18.0, 13.5, aGroup) * uDpr + hl * 22.0;
+    float minPt = mix(mix(2.8, 1.8, aGroup), 8.5, aFav) * uDpr * 0.75;
+    float maxPt = mix(mix(26.0, 18.0, aGroup), 44.0, aFav) * uDpr + hl * 22.0;
     gl_PointSize = clamp(boosted, minPt, maxPt);
 
-    float groupAlpha = mix(1.0 - uHeartReveal * 0.26, 0.34 + uHeartReveal * 0.40, aGroup);
-    float yearDim = mix(0.16, 1.0, yearMatch);
-    vColor = mix(aColor * mix(1.0, 1.14, aGroup * uHeartReveal), vec3(1.0, 0.92, 0.74), hl * 0.76);
-    vAlpha = clamp((0.68 + 0.32 * tw) * groupAlpha * yearDim + hl * 0.72, 0.0, 1.0);
-    vHighlight = hl;
-    vSpark = hl;
+    float groupAlpha = mix(1.0 - uHeartReveal * 0.26, 0.34 + uHeartReveal * 0.38, aGroup);
+    float favAlpha = mix(groupAlpha, max(groupAlpha, 0.94 + uAudioShimmer * 0.12), aFav);
+    float dim = mix(0.14, 1.0, filterMatch);
+    vColor = mix(aColor * mix(1.0, 1.14, aGroup * uHeartReveal + aFav * 0.55), vec3(1.0, 0.92, 0.74), max(hl * 0.76, aFav * 0.30));
+    vAlpha = clamp((0.68 + 0.32 * tw) * favAlpha * dim + hl * 0.72, 0.0, 1.0);
+    vHighlight = max(hl, aFav * 0.42);
+    vSpark = (max(aFav, step(1.88, aSize) * mix(1.0, uHeartReveal, aGroup)) * filterMatch) + hl;
   }
 `;
 
@@ -380,183 +363,15 @@ const STAR_FS = `
 
     float spikeX = exp(-abs(uv.y) * 42.0) * exp(-abs(uv.x) * 6.2);
     float spikeY = exp(-abs(uv.x) * 42.0) * exp(-abs(uv.y) * 6.2);
-    float spike = (spikeX + spikeY) * clamp(vSpark, 0.0, 1.0) * (0.32 + vHighlight * 0.62);
+    float spike = (spikeX + spikeY) * clamp(vSpark, 0.0, 1.0) * (0.34 + vHighlight * 0.62);
 
-    vec3 col = vColor * (mid * 0.95 + halo + spike * 0.92) + vec3(1.0, 0.98, 0.95) * core * 1.18;
-    float alpha = clamp((core * 1.05 + mid * 0.7 + halo * 0.64 + spike * 0.6) * vAlpha, 0.0, 1.0);
+    vec3 col = vColor * (mid * 0.95 + halo + spike * 0.94) + vec3(1.0, 0.98, 0.95) * core * 1.18;
+    float alpha = clamp((core * 1.05 + mid * 0.7 + halo * 0.64 + spike * 0.62) * vAlpha, 0.0, 1.0);
     gl_FragColor = vec4(col, alpha);
   }
 `;
 
-// 3b. Realistically Textured 3D Planets (single-draw-call atlas lookup + analytic sphere & tilted rings!)
-const PLANET_VS = `
-  precision highp float;
-  attribute vec2 aCorner;
-  attribute vec3 aCenter;
-  attribute vec4 aParams;   // worldRadius, typeId, phase, spin
-  attribute vec4 aRing;     // hasRing, ringTilt, ringRoll, oceanSpec
-  attribute vec4 aExtra;    // rimR, rimG, rimB, year
-  attribute vec2 aMeta;     // starIndex, inHeart
-
-  uniform mat4 uVP;
-  uniform vec3 uRight;
-  uniform vec3 uUp;
-  uniform float uHeight;
-  uniform float uDpr;
-  uniform float uHoverIdx;
-  uniform float uSelectIdx;
-  uniform float uActiveYear;
-  uniform float uAudioBass;
-
-  varying vec2 vLocal;
-  varying vec4 vParams;
-  varying vec4 vRing;
-  varying vec3 vRim;
-  varying float vDim;
-  varying float vHighlight;
-
-  void main() {
-    vec4 clipC = uVP * vec4(aCenter, 1.0);
-    float dist = max(clipC.w, 2.0);
-    float focalPx = uHeight * 1.0722; // height / (2 * tan(25deg))
-
-    float isHover = 1.0 - step(0.5, abs(aMeta.x - uHoverIdx));
-    float isSelect = 1.0 - step(0.5, abs(aMeta.x - uSelectIdx));
-    float hl = max(isHover, isSelect);
-
-    float basePx = (aParams.x * 2.0 * focalPx) / dist;
-    float minPx = mix(11.0 * uDpr, 6.0 * uDpr, aMeta.y);
-    float maxPx = mix(46.0 * uDpr, 28.0 * uDpr, aMeta.y);
-    float effPx = clamp(basePx * (1.0 + uAudioBass * 0.045), minPx, maxPx) + hl * 5.5 * uDpr;
-    float effWorldR = (effPx * 0.5) * dist / max(focalPx, 1.0);
-
-    float extent = mix(1.38, 2.26, aRing.x);
-    vLocal = aCorner * extent;
-    vParams = aParams;
-    vRing = aRing;
-    vRim = aExtra.rgb;
-    float yearMatch = uActiveYear < 1.0 ? 1.0 : (1.0 - step(0.5, abs(aExtra.w - uActiveYear)));
-    vDim = mix(0.20, 1.0, yearMatch);
-    vHighlight = hl;
-
-    vec3 world = aCenter + (uRight * vLocal.x + uUp * vLocal.y) * effWorldR;
-    gl_Position = uVP * vec4(world, 1.0);
-  }
-`;
-
-const PLANET_FS = `
-  precision mediump float;
-  uniform sampler2D uAtlas;
-  uniform float uTime;
-
-  varying vec2 vLocal;
-  varying vec4 vParams;
-  varying vec4 vRing;
-  varying vec3 vRim;
-  varying float vDim;
-  varying float vHighlight;
-
-  vec4 evalRing(float typeId, float rr) {
-    if (rr < 1.24 || rr > 2.08) return vec4(0.0);
-    if (rr > 1.66 && rr < 1.74) return vec4(0.0, 0.0, 0.0, 0.04);
-    float bandA = 0.5 + 0.5 * sin(rr * 38.0);
-    float bandB = 0.5 + 0.5 * cos(rr * 19.0 + 0.8);
-    float edgeFade = smoothstep(1.24, 1.32, rr) * (1.0 - smoothstep(1.94, 2.08, rr));
-    float alpha = (0.38 + 0.36 * bandA + 0.16 * bandB) * edgeFade;
-    vec3 satCol = mix(vec3(0.70, 0.60, 0.46), vec3(0.96, 0.90, 0.76), bandA * 0.6 + bandB * 0.4);
-    vec3 roseCol = mix(vec3(0.66, 0.50, 0.72), vec3(0.96, 0.84, 0.80), bandA * 0.65 + bandB * 0.35);
-    float isRose = step(6.5, typeId);
-    return vec4(mix(satCol, roseCol, isRose), alpha * mix(0.88, 0.82, isRose));
-  }
-
-  void main() {
-    vec2 p = vLocal;
-    float d2 = dot(p, p);
-    float d = sqrt(d2);
-    float typeId = vParams.y;
-    float phase = vParams.z;
-    float spin = vParams.w;
-    float hasRing = vRing.x;
-
-    vec3 outRgb = vec3(0.0);
-    float outA = 0.0;
-
-    // Evaluate tilted planetary ring plane (back half behind sphere, front half across equator)
-    vec4 rPx = vec4(0.0);
-    float rIsFront = 0.0;
-    if (hasRing > 0.5) {
-      float roll = vRing.z + sin(uTime * 0.18 + phase) * 0.04;
-      float cr = cos(roll), sr = sin(roll);
-      vec2 rp = vec2(p.x * cr + p.y * sr, -p.x * sr + p.y * cr);
-      float rz = rp.y / max(0.18, sin(vRing.y));
-      float rr = length(vec2(rp.x, rz));
-      rPx = evalRing(typeId, rr);
-      rIsFront = step(0.0, rz);
-      if (rIsFront < 0.5 && rPx.a > 0.004) {
-        float sh = 1.0;
-        if (rp.x > 0.15 && abs(rp.x * 0.65 + rz * 0.45) < 1.35) {
-          sh = max(0.24, 1.0 - smoothstep(0.0, 0.35, rp.x - 0.25) * (1.0 - smoothstep(0.4, 1.6, abs(rz))) * 0.72);
-        }
-        outRgb = rPx.rgb * sh;
-        outA = rPx.a;
-      }
-    }
-
-    // Soft outer atmospheric limb halo
-    if (d >= 0.96 && d < 1.35) {
-      float halo = exp(-((d - 0.98) * 7.2)) * 0.34;
-      outRgb = mix(outRgb, vRim, halo);
-      outA = min(1.0, outA + halo * 0.88);
-    }
-
-    // Solid rotating textured 3D planet sphere
-    if (d <= 1.0) {
-      float nz = sqrt(max(0.0, 1.0 - d2));
-      float lon = atan(nz + 0.00001, p.x) + uTime * spin + phase;
-      float uTex = clamp(fract(lon * 0.15915494), 0.002, 0.998);
-      float vTex = clamp(0.5 - asin(clamp(p.y, -1.0, 1.0)) * 0.31830989, 0.004, 0.996);
-
-      float col = mod(typeId, 4.0);
-      float row = floor(typeId * 0.25);
-      vec2 atlasUv = vec2((col + uTex) * 0.25, (row + vTex) * 0.5);
-      vec4 tex = texture2D(uAtlas, atlasUv);
-
-      vec3 L = normalize(vec3(-0.62, 0.46, 0.63));
-      vec3 N = vec3(p.x, p.y, nz);
-      float ndl = dot(N, L);
-      float diff = smoothstep(-0.22, 0.92, ndl);
-      float lit = 0.08 + diff * 1.05;
-
-      float fresnel = pow(max(0.0001, 1.0 - nz), 3.0) * (0.28 + 0.62 * smoothstep(-0.35, 0.85, ndl));
-      vec3 H = normalize(L + vec3(0.0, 0.0, 1.0));
-      float spec = pow(max(0.0001, dot(N, H)), 24.0) * tex.a * 0.58 * diff;
-
-      vec3 sRgb = clamp(tex.rgb * lit + vRim * fresnel * 0.72 + vec3(1.0, 0.96, 0.92) * spec, 0.0, 1.0);
-      float edgeAA = 1.0 - smoothstep(0.955, 1.0, d);
-      outRgb = mix(outRgb, sRgb, edgeAA);
-      outA = mix(outA, 1.0, edgeAA);
-    }
-
-    // Front half of tilted ring passing cleanly over the equator
-    if (rIsFront > 0.5 && rPx.a > 0.004) {
-      outRgb = mix(outRgb, rPx.rgb, rPx.a);
-      outA = min(1.0, outA + rPx.a * (1.0 - outA));
-    }
-
-    // Subtle golden selection arc on hover/tap
-    if (vHighlight > 0.5) {
-      float ringR = mix(1.18, 2.15, hasRing);
-      float hlArc = exp(-pow((d - ringR) * 26.0, 2.0)) * 0.88;
-      outRgb = mix(outRgb, vec3(1.0, 0.90, 0.66), hlArc);
-      outA = max(outA, hlArc);
-    }
-
-    if (outA < 0.006) discard;
-    gl_FragColor = vec4(outRgb, outA * vDim);
-  }
-`;
-
-// 4. Crisp audio-reactive Polaris North Star
+// 4. Crisp audio-reactive Polaris North Star crowning the top of the heart
 const NORTH_VS = `
   attribute vec2 aCorner;
   uniform mat4 uVP;
@@ -607,7 +422,7 @@ const NORTH_FS = `
   }
 `;
 
-// 5. Vertex-alpha lines (Heart whisper curve + Meteor shower plasma trails)
+// 5. Vertex-alpha lines (Heart whisper curve + Favorite constellation + Meteor trails)
 const LINE_VS = `
   attribute vec3 aPos;
   attribute float aAlpha;
@@ -679,13 +494,13 @@ export class SkyEngine {
       theta: 0.14,
       phi: 1.56,
       radius: this.defaultRadius * 1.4,
-      tx: 0, ty: 0.72, tz: 0,
+      tx: 0, ty: 1.2, tz: 0,
     };
     this.goal = {
       theta: 0.0,
       phi: 1.49,
       radius: this.defaultRadius,
-      tx: 0, ty: 0.72, tz: 0,
+      tx: 0, ty: 1.2, tz: 0,
     };
     this.camAnim = null;
     this.velTheta = 0;
@@ -699,7 +514,7 @@ export class SkyEngine {
     this.selectIdx = -1;
     this.northHovered = false;
     this.northSelected = false;
-    this.activeYear = 0;
+    this.activeYear = 0; // 0 = all, -1 = favorites only, >0 = specific year
 
     this.projMat = new Float32Array(16);
     this.viewMat = new Float32Array(16);
@@ -716,7 +531,6 @@ export class SkyEngine {
     this.lastHoverPos = null;
     this.touchDevice = false;
 
-    // Realistic Meteor Shower + Catchable Wish Bolides
     this.shooters = [];
     this.pendingBursts = [];
     this.nextSoloMeteor = 2.0;
@@ -741,13 +555,14 @@ export class SkyEngine {
     this._bindEvents();
     this.resize();
     this._loop = this._loop.bind(this);
-    this._stepFrame(performance.now(), false);
+    this._stepFrame(performance.now());
     this.rafId = requestAnimationFrame(this._loop);
+    // Gentle safety timer only if rAF completely stops (never starves touch input!)
     this.fallbackTimer = setInterval(() => {
-      if (performance.now() - this.lastRafAt > 180) {
-        this._stepFrame(performance.now(), false);
+      if (performance.now() - this.lastRafAt > 420 && !document.hidden) {
+        this._stepFrame(performance.now());
       }
-    }, 33);
+    }, 120);
   }
 
   _computeDefaultRadius() {
@@ -787,10 +602,10 @@ export class SkyEngine {
     let useSoftware = false;
     try {
       const probe = document.createElement("canvas");
-      probe.width = 128; probe.height = 128;
+      probe.width = 64; probe.height = 64;
       const pctx = probe.getContext("2d");
-      pctx.fillStyle = "#123456"; pctx.fillRect(0, 0, 128, 128);
-      if (pctx.getImageData(64, 64, 1, 1).data[3] === 0) useSoftware = true;
+      pctx.fillStyle = "#123456"; pctx.fillRect(0, 0, 64, 64);
+      if (pctx.getImageData(32, 32, 1, 1).data[3] === 0) useSoftware = true;
     } catch { useSoftware = false; }
     this.c2d = new Canvas2DBackend(this.canvas, this.layout, this.count, useSoftware);
     this.mode = "canvas2d";
@@ -803,7 +618,6 @@ export class SkyEngine {
     this.progBg = createProgram(gl, BG_STAR_VS, BG_STAR_FS);
     this.progDust = createProgram(gl, DUST_VS, DUST_FS);
     this.progStars = createProgram(gl, STAR_VS, STAR_FS);
-    this.progPlanets = createProgram(gl, PLANET_VS, PLANET_FS);
     this.progNorth = createProgram(gl, NORTH_VS, NORTH_FS);
     this.progLine = createProgram(gl, LINE_VS, LINE_FS);
     this.progHead = createProgram(gl, HEAD_VS, HEAD_FS);
@@ -860,25 +674,6 @@ export class SkyEngine {
       uAudioBass: gl.getUniformLocation(this.progStars, "uAudioBass"),
       uAudioShimmer: gl.getUniformLocation(this.progStars, "uAudioShimmer"),
     };
-    this.uPlanet = {
-      aCorner: gl.getAttribLocation(this.progPlanets, "aCorner"),
-      aCenter: gl.getAttribLocation(this.progPlanets, "aCenter"),
-      aParams: gl.getAttribLocation(this.progPlanets, "aParams"),
-      aRing: gl.getAttribLocation(this.progPlanets, "aRing"),
-      aExtra: gl.getAttribLocation(this.progPlanets, "aExtra"),
-      aMeta: gl.getAttribLocation(this.progPlanets, "aMeta"),
-      uVP: gl.getUniformLocation(this.progPlanets, "uVP"),
-      uRight: gl.getUniformLocation(this.progPlanets, "uRight"),
-      uUp: gl.getUniformLocation(this.progPlanets, "uUp"),
-      uHeight: gl.getUniformLocation(this.progPlanets, "uHeight"),
-      uDpr: gl.getUniformLocation(this.progPlanets, "uDpr"),
-      uHoverIdx: gl.getUniformLocation(this.progPlanets, "uHoverIdx"),
-      uSelectIdx: gl.getUniformLocation(this.progPlanets, "uSelectIdx"),
-      uActiveYear: gl.getUniformLocation(this.progPlanets, "uActiveYear"),
-      uAudioBass: gl.getUniformLocation(this.progPlanets, "uAudioBass"),
-      uAtlas: gl.getUniformLocation(this.progPlanets, "uAtlas"),
-      uTime: gl.getUniformLocation(this.progPlanets, "uTime"),
-    };
     this.uNorth = {
       aCorner: gl.getAttribLocation(this.progNorth, "aCorner"),
       uVP: gl.getUniformLocation(this.progNorth, "uVP"),
@@ -927,58 +722,15 @@ export class SkyEngine {
     this.bufFav = this._makeBuffer(L.favs);
     this.bufIndex = this._makeBuffer(indices);
 
-    // Build single 1024×256 procedural planet atlas texture + static planet geometry
-    const planets = L.planets || [];
-    this.planetCount = planets.length;
-    this._planetSortOrder = planets.map((p, idx) => ({ idx, p, cw: 0 }));
-    this._planetIndices = new Uint16Array(Math.max(1, this.planetCount) * 6);
-    const pCorner = new Float32Array(this.planetCount * 4 * 2);
-    const pCenter = new Float32Array(this.planetCount * 4 * 3);
-    const pParams = new Float32Array(this.planetCount * 4 * 4);
-    const pRing   = new Float32Array(this.planetCount * 4 * 4);
-    const pExtra  = new Float32Array(this.planetCount * 4 * 4);
-    const pMeta   = new Float32Array(this.planetCount * 4 * 2);
-    const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
-    for (let i = 0; i < this.planetCount; i++) {
-      const p = planets[i];
-      for (let c = 0; c < 4; c++) {
-        const v = i * 4 + c;
-        pCorner[v * 2] = corners[c][0]; pCorner[v * 2 + 1] = corners[c][1];
-        pCenter[v * 3] = p.x; pCenter[v * 3 + 1] = p.y; pCenter[v * 3 + 2] = p.z;
-        pParams[v * 4] = p.worldRadius; pParams[v * 4 + 1] = p.typeId; pParams[v * 4 + 2] = p.phase; pParams[v * 4 + 3] = p.spin;
-        pRing[v * 4] = p.hasRing ? 1 : 0; pRing[v * 4 + 1] = p.ringTilt; pRing[v * 4 + 2] = p.ringRoll; pRing[v * 4 + 3] = p.oceanSpec;
-        pExtra[v * 4] = p.rim[0]; pExtra[v * 4 + 1] = p.rim[1]; pExtra[v * 4 + 2] = p.rim[2]; pExtra[v * 4 + 3] = p.year;
-        pMeta[v * 2] = p.starIndex; pMeta[v * 2 + 1] = p.inHeart ? 1 : 0;
-      }
-      const b = i * 4;
-      this._planetIndices[i * 6]     = b;     this._planetIndices[i * 6 + 1] = b + 1; this._planetIndices[i * 6 + 2] = b + 2;
-      this._planetIndices[i * 6 + 3] = b;     this._planetIndices[i * 6 + 4] = b + 2; this._planetIndices[i * 6 + 5] = b + 3;
-    }
-    this.bufPCorner = this._makeBuffer(pCorner);
-    this.bufPCenter = this._makeBuffer(pCenter);
-    this.bufPParams = this._makeBuffer(pParams);
-    this.bufPRing   = this._makeBuffer(pRing);
-    this.bufPExtra  = this._makeBuffer(pExtra);
-    this.bufPMeta   = this._makeBuffer(pMeta);
-    this.bufPIdx    = gl.createBuffer();
-    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.bufPIdx);
-    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, this._planetIndices, gl.DYNAMIC_DRAW);
-
-    const atlas = buildPlanetAtlasData();
-    this.texPlanetAtlas = gl.createTexture();
-    gl.bindTexture(gl.TEXTURE_2D, this.texPlanetAtlas);
-    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, atlas.width, atlas.height, 0, gl.RGBA, gl.UNSIGNED_BYTE, atlas.data);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-
     this.bufHeartLines = this._makeBuffer(L.heartLineVerts);
     const hlAlpha = new Float32Array(L.heartLineCount);
     hlAlpha.fill(1.0);
     this.bufHeartLineAlpha = this._makeBuffer(hlAlpha);
+
+    this.bufFavLines = this._makeBuffer(L.favLineVerts);
+    const flAlpha = new Float32Array(Math.max(1, L.favLineCount));
+    flAlpha.fill(1.0);
+    this.bufFavLineAlpha = this._makeBuffer(flAlpha);
 
     this.bufShootPos = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, this.bufShootPos);
@@ -1015,8 +767,8 @@ export class SkyEngine {
   resize() {
     this.width = window.innerWidth;
     this.height = window.innerHeight;
-    const rawDpr = Math.min(window.devicePixelRatio || 1, 2);
-    const maxPixels = 1920 * 1080 * 0.95;
+    const rawDpr = Math.min(window.devicePixelRatio || 1, 1.75);
+    const maxPixels = 1600 * 900;
     const rawPixels = this.width * this.height * rawDpr * rawDpr;
     this.dpr = rawPixels > maxPixels
       ? Math.max(0.75, Math.sqrt(maxPixels / Math.max(1, this.width * this.height)))
@@ -1037,52 +789,49 @@ export class SkyEngine {
     }
   }
 
-  /**
-   * Glides smoothly forward straight through the rushing 3D starfield into the Milky Way
-   * using one unified time-based camera easing curve (zero snaps or kinks!).
-   */
   enterSky() {
     this.introMode = false;
     this.autoRotate = false;
     this.velTheta = 0;
     this.velPhi = 0;
+    this.pointers.clear();
+    this.isDragging = false;
     this.cam.theta = 0.08;
     this.cam.phi = 1.62;
-    this.cam.radius = this.defaultRadius * 1.78;
-    this.cam.tx = 0; this.cam.ty = 0.72; this.cam.tz = 0;
+    this.cam.radius = this.defaultRadius * 1.68;
+    this.cam.tx = 0; this.cam.ty = 1.2; this.cam.tz = 0;
     this.goal.theta = 0.0;
     this.goal.phi = 1.49;
     this.goal.radius = this.defaultRadius;
-    this.goal.tx = 0; this.goal.ty = 0.72; this.goal.tz = 0;
+    this.goal.tx = 0; this.goal.ty = 1.2; this.goal.tz = 0;
     this.camAnim = {
       start: performance.now(),
-      dur: 2300,
+      dur: 1650,
       ease: easeOutQuint,
       from: { ...this.cam },
       to: { ...this.goal },
     };
     this.nextSoloMeteor = this.elapsed + 1.0;
-    this.nextWishAt = this.elapsed + 3.4; // graceful Wish Meteor soon after arriving!
+    this.nextWishAt = this.elapsed + 3.4;
     this.nextShowerAt = this.elapsed + 7.5;
   }
 
-  /**
-   * Pulls smoothly back while the moonlit hilltop view glides down over the sky.
-   */
   returnToHilltop() {
     this.introMode = true;
     this.autoRotate = false;
     this.velTheta = 0; this.velPhi = 0;
+    this.pointers.clear();
+    this.isDragging = false;
     const to = {
       theta: this.cam.theta,
       phi: 1.60,
       radius: this.defaultRadius * 1.45,
-      tx: 0, ty: 0.72, tz: 0,
+      tx: 0, ty: 1.2, tz: 0,
     };
     this.goal = { ...to };
     this.camAnim = {
       start: performance.now(),
-      dur: 1050,
+      dur: 950,
       ease: easeInOutCubic,
       from: { ...this.cam },
       to,
@@ -1091,22 +840,31 @@ export class SkyEngine {
   }
 
   resetView() {
-    this.camAnim = null;
-    this.goal.theta = 0.0;
-    this.goal.phi = 1.49;
-    this.goal.radius = this.defaultRadius;
-    this.goal.tx = 0; this.goal.ty = 0.72; this.goal.tz = 0;
+    this.autoRotate = false;
     this.velTheta = 0; this.velPhi = 0;
+    const to = { theta: 0.0, phi: 1.49, radius: this.defaultRadius, tx: 0, ty: 1.2, tz: 0 };
+    this.goal = { ...to };
+    this.camAnim = {
+      start: performance.now(),
+      dur: 1100,
+      ease: easeInOutCubic,
+      from: { ...this.cam },
+      to,
+    };
   }
 
   diveToHeart() {
-    this.camAnim = null;
     this.autoRotate = false;
-    this.goal.theta = 0.0;
-    this.goal.phi = 1.52;
-    this.goal.radius = this.heartRadius;
-    this.goal.tx = 0; this.goal.ty = 0.72; this.goal.tz = 0;
     this.velTheta = 0; this.velPhi = 0;
+    const to = { theta: 0.0, phi: 1.52, radius: this.heartRadius, tx: 0, ty: 2.1, tz: 0 };
+    this.goal = { ...to };
+    this.camAnim = {
+      start: performance.now(),
+      dur: 1350,
+      ease: easeInOutCubic,
+      from: { ...this.cam },
+      to,
+    };
   }
 
   isNearHeart() {
@@ -1122,10 +880,10 @@ export class SkyEngine {
     const t = clamp(p, 0, 1);
     this.autoRotate = false;
     this.goal.radius = this.defaultRadius + (this.heartRadius - this.defaultRadius) * t;
-    if (t > 0.65) { this.goal.tx = 0; this.goal.ty = 0.72; this.goal.tz = 0; }
+    if (t > 0.65) { this.goal.tx = 0; this.goal.ty = 2.1; this.goal.tz = 0; }
   }
 
-  setYearFilter(year) { this.activeYear = year || 0; }
+  setYearFilter(year) { this.activeYear = year; }
 
   flyToStar(index, targetRadius = 24) {
     if (index < 0 || index >= this.count) return;
@@ -1186,12 +944,13 @@ export class SkyEngine {
   getVisiblePriorityIndices(limit = 48) {
     const pos = this.layout.positions;
     const yrs = this.layout.years;
+    const favs = this.layout.favs;
     const m = this.vpMat;
     const w = this.width, h = this.height;
     const cx0 = w * 0.5, cy0 = h * 0.5;
     const out = [];
     for (let i = 0; i < this.count; i++) {
-      if (this.activeYear && yrs[i] !== this.activeYear) continue;
+      if (this.activeYear === -1 ? favs[i] < 0.5 : (this.activeYear > 0 && yrs[i] !== this.activeYear)) continue;
       const i3 = i * 3;
       const wx = pos[i3], wy = pos[i3 + 1], wz = pos[i3 + 2];
       const cw = m[3] * wx + m[7] * wy + m[11] * wz + m[15];
@@ -1199,7 +958,7 @@ export class SkyEngine {
       const px = ((m[0] * wx + m[4] * wy + m[8] * wz + m[12]) / cw * 0.5 + 0.5) * w;
       const py = (1.0 - ((m[1] * wx + m[5] * wy + m[9] * wz + m[13]) / cw * 0.5 + 0.5)) * h;
       if (px < 0 || px > w || py < 0 || py > h) continue;
-      const d = Math.hypot(px - cx0, py - cy0) + cw * 0.25;
+      const d = Math.hypot(px - cx0, py - cy0) + cw * 0.25 - (favs[i] > 0.5 ? 60 : 0);
       out.push({ i, d });
     }
     out.sort((a, b) => a.d - b.d);
@@ -1207,62 +966,40 @@ export class SkyEngine {
   }
 
   pickAt(sx, sy, maxDistPx = 36) {
-    // 1. Check active big "Make a Wish" shooting star first (super rewarding & catchable!)
+    // 1. Check active big "Make a Wish" shooting star first
     for (let i = this.shooters.length - 1; i >= 0; i--) {
       const s = this.shooters[i];
       if (!s.wish || s.caught) continue;
       const hp = this.projectPoint(s.x, s.y, s.z);
       if (!hp) continue;
-      if (Math.hypot(hp.x - sx, hp.y - sy) <= Math.max(46, maxDistPx + 14)) {
+      if (Math.hypot(hp.x - sx, hp.y - sy) <= Math.max(50, maxDistPx + 14)) {
         return { type: "wish", shooter: s, x: hp.x, y: hp.y };
       }
     }
 
-    // 2. Check Polaris North Star at the heart center (balanced radius so nearby heart stars remain easy to pick!)
+    // 2. Check Polaris North Star crowning the top of the heart
     const nsProj = this.projectNorthStar();
     let bestScore = Infinity;
     let bestHit = null;
     if (nsProj) {
       const nd = Math.hypot(nsProj.x - sx, nsProj.y - sy);
-      const northPad = this.cam.radius < 40 ? 6 : 10;
-      if (nd <= maxDistPx + northPad) {
-        bestScore = nd * 0.72;
+      if (nd <= maxDistPx + 14) {
+        bestScore = nd * 0.68;
         bestHit = { type: "north", index: -1, x: nsProj.x, y: nsProj.y, dist: nd };
       }
     }
 
-    // 3. Check 36 textured Favorite Planets with generous sphere-sized hit areas
-    const m = this.vpMat;
-    const w = this.width, h = this.height;
-    const focal = h * 1.0722;
-    const planets = this.layout.planets || [];
-    for (let i = 0; i < planets.length; i++) {
-      const pl = planets[i];
-      if (this.activeYear && pl.year !== this.activeYear) continue;
-      const cw = m[3] * pl.x + m[7] * pl.y + m[11] * pl.z + m[15];
-      if (cw <= 1.2) continue;
-      const px = ((m[0] * pl.x + m[4] * pl.y + m[8] * pl.z + m[12]) / cw * 0.5 + 0.5) * w;
-      const py = (1.0 - ((m[1] * pl.x + m[5] * pl.y + m[9] * pl.z + m[13]) / cw * 0.5 + 0.5)) * h;
-      const spherePx = clamp((pl.worldRadius * 2.0 * focal) / cw, pl.inHeart ? 6 : 11, pl.inHeart ? 26 : 44);
-      const hitR = Math.max(maxDistPx, spherePx * 0.68 + 8);
-      const d = Math.hypot(px - sx, py - sy);
-      if (d > hitR) continue;
-      const score = d * 0.85 + cw * 0.02 - 6.0;
-      if (score < bestScore) {
-        bestScore = score;
-        bestHit = { type: "star", index: pl.starIndex, x: px, y: py, dist: d };
-      }
-    }
-
-    // 4. Magnetic picking across all regular photo stars
+    // 3. Magnetic picking across all 1,405 photo stars (favorites get subtle extra priority)
     const pos = this.layout.positions;
     const yrs = this.layout.years;
     const favs = this.layout.favs;
+    const m = this.vpMat;
+    const w = this.width, h = this.height;
     const maxD2 = maxDistPx * maxDistPx;
 
     for (let i = 0; i < this.count; i++) {
-      if (favs[i] > 0.5) continue;
-      if (this.activeYear && yrs[i] !== this.activeYear) continue;
+      const isFav = favs[i] > 0.5;
+      if (this.activeYear === -1 ? !isFav : (this.activeYear > 0 && yrs[i] !== this.activeYear)) continue;
       const i3 = i * 3;
       const wx = pos[i3], wy = pos[i3 + 1], wz = pos[i3 + 2];
       const cw = m[3] * wx + m[7] * wy + m[11] * wz + m[15];
@@ -1273,7 +1010,7 @@ export class SkyEngine {
       const d2 = dx * dx + dy * dy;
       if (d2 > maxD2) continue;
       const d = Math.sqrt(d2);
-      const score = d + cw * 0.028;
+      const score = d + cw * 0.025 - (isFav ? 6.0 : 0);
       if (score < bestScore) {
         bestScore = score;
         bestHit = { type: "star", index: i, x: px, y: py, dist: d };
@@ -1300,7 +1037,7 @@ export class SkyEngine {
     return best.map((x) => x.i);
   }
 
-  // ---------- Realistic Perseids Meteor Shower + Catchable Wish Bolides ----------
+  // ---------- Realistic Meteor Shower + Catchable Wish Bolides ----------
   _spawnMeteor(options = {}) {
     const { radiantAngle = null, dirSign = null, bolide = false, wish = false } = options;
     const sign = dirSign !== null ? dirSign : (Math.random() < 0.58 ? 1 : -1);
@@ -1317,19 +1054,14 @@ export class SkyEngine {
     const y = this.cam.ty + this.basis.fy * dist + this.basis.ry * lateral + this.basis.uy * vertical;
     const z = this.cam.tz + this.basis.fz * dist + this.basis.rz * lateral + this.basis.uz * vertical;
 
-    // Wish meteors glide slowly and grandly so she can easily spot & tap them!
-    const speed = wish
-      ? 36 + Math.random() * 8
-      : bolide
-        ? 98 + Math.random() * 34
-        : 84 + Math.random() * 58;
+    const speed = wish ? 36 + Math.random() * 8 : bolide ? 98 + Math.random() * 34 : 84 + Math.random() * 58;
     const ux = this.basis.rx * Math.cos(angle) * sign + this.basis.ux * Math.sin(angle);
     const uy = this.basis.ry * Math.cos(angle) * sign + this.basis.uy * Math.sin(angle);
     const uz = this.basis.rz * Math.cos(angle) * sign + this.basis.uz * Math.sin(angle);
 
     const hueRoll = Math.random();
     const color = wish
-      ? [1.0, 0.89, 0.58] // unmistakable warm golden Wish Bolide
+      ? [1.0, 0.89, 0.58]
       : bolide
         ? (hueRoll < 0.5 ? [0.76, 0.96, 1.0] : [1.0, 0.89, 0.66])
         : (hueRoll < 0.62 ? [1.0, 0.97, 0.92] : hueRoll < 0.84 ? [0.8, 0.92, 1.0] : [1.0, 0.86, 0.68]);
@@ -1351,7 +1083,7 @@ export class SkyEngine {
   }
 
   _queueMeteorShower() {
-    const count = 4 + Math.floor(Math.random() * 4); // 4 to 7 meteors radiating out
+    const count = 4 + Math.floor(Math.random() * 4);
     const radiantAngle = -0.3 - Math.random() * 0.3;
     const dirSign = Math.random() < 0.56 ? 1 : -1;
     let offset = 0;
@@ -1366,21 +1098,62 @@ export class SkyEngine {
     }
   }
 
-  // ---------- Input Events ----------
+  // ---------- Bulletproof Touch & Mouse Input (window-tracked, zero stuck pointers!) ----------
+  _handleTapOrClick(x, y, isTouch) {
+    if (this.introMode) return;
+    const radius = isTouch ? 48 : 34;
+    const hit = this.pickAt(x, y, radius);
+    if (hit) {
+      if (hit.type === "wish") {
+        hit.shooter.caught = true;
+        hit.shooter.age = Math.max(hit.shooter.age, hit.shooter.life - 0.12);
+        this.wishRipples.push({ x: hit.x, y: hit.y, age: 0, life: 0.95 });
+        this.callbacks.onWish?.(hit.x, hit.y);
+      } else {
+        this.callbacks.onClick?.(hit, isTouch);
+      }
+    } else {
+      const now = performance.now();
+      if (now - this.lastTapTime < 320 && Math.hypot(x - this.lastTapX, y - this.lastTapY) < 44) {
+        this.resetView();
+        this.lastTapTime = 0;
+      } else {
+        this.lastTapTime = now;
+        this.lastTapX = x; this.lastTapY = y;
+        this.callbacks.onEmptyClick?.();
+      }
+    }
+  }
+
+  _clearPointers() {
+    this.pointers.clear();
+    this.isDragging = false;
+    this.lastPinchDist = 0;
+    this.canvas.classList.remove("is-dragging");
+  }
+
   _bindEvents() {
     this._onResize = () => this.resize();
+    this._onWindowBlur = () => this._clearPointers();
+    this._onVisibility = () => { if (document.hidden) this._clearPointers(); };
     window.addEventListener("resize", this._onResize);
+    window.addEventListener("blur", this._onWindowBlur);
+    document.addEventListener("visibilitychange", this._onVisibility);
 
     this._onContextLost = (e) => {
       e.preventDefault();
       this._switchToCanvas2D();
     };
 
+    // Track pointer start on canvas, move/end on WINDOW so Android WebView never swallows lifts!
     this._onPointerDown = (e) => {
       if (this.introMode) return;
       this.camAnim = null;
       this.touchDevice = e.pointerType === "touch";
-      try { this.canvas.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+      // Prune stale primary pointer if a previous touch ended without firing pointerup
+      if (e.isPrimary && this.pointers.size > 0 && e.pointerType === "mouse") {
+        this.pointers.clear();
+      }
       this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (this.pointers.size === 1) {
         this.isDragging = true;
@@ -1394,10 +1167,12 @@ export class SkyEngine {
       this.callbacks.onInteract?.();
     };
 
-    this._onPointerMove = (e) => {
+    this._onWindowPointerMove = (e) => {
       if (this.introMode) return;
-      this.mouseParallaxX = (e.clientX / Math.max(1, this.width)) * 2 - 1;
-      this.mouseParallaxY = (e.clientY / Math.max(1, this.height)) * 2 - 1;
+      if (e.pointerType !== "touch") {
+        this.mouseParallaxX = (e.clientX / Math.max(1, this.width)) * 2 - 1;
+        this.mouseParallaxY = (e.clientY / Math.max(1, this.height)) * 2 - 1;
+      }
 
       if (this.pointers.has(e.pointerId)) {
         const prev = this.pointers.get(e.pointerId);
@@ -1406,12 +1181,12 @@ export class SkyEngine {
 
         if (this.pointers.size === 1) {
           this.dragMoved += Math.hypot(dx, dy);
-          const sens = e.pointerType === "touch" ? 0.0058 : 0.0044;
+          const sens = e.pointerType === "touch" ? 0.0062 : 0.0044;
           this.goal.theta -= dx * sens;
           this.goal.phi = clamp(this.goal.phi - dy * sens, 0.22, Math.PI - 0.22);
           this.velTheta = -dx * sens * 0.52;
           this.velPhi = -dy * sens * 0.52;
-          if (this.dragMoved > 6) this.callbacks.onHover?.(null, e.clientX, e.clientY);
+          if (this.dragMoved > 8) this.callbacks.onHover?.(null, e.clientX, e.clientY);
         } else if (this.pointers.size === 2) {
           const pts = [...this.pointers.values()];
           const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
@@ -1420,12 +1195,13 @@ export class SkyEngine {
             this.goal.radius = clamp(this.goal.radius * Math.pow(ratio, 1.25), this.minRadius, this.maxRadius);
           }
           this.lastPinchDist = dist;
-          this.dragMoved += 20;
+          this.dragMoved += 24;
         }
         return;
       }
 
-      if (e.pointerType !== "touch") {
+      // Hover detection only when hovering directly over the sky canvas on PC
+      if (e.pointerType !== "touch" && e.target === this.canvas) {
         this.lastHoverPos = { x: e.clientX, y: e.clientY };
         const hit = this.pickAt(e.clientX, e.clientY, 34);
         this.callbacks.onHover?.(hit && hit.type !== "wish" ? hit : null, e.clientX, e.clientY);
@@ -1433,38 +1209,17 @@ export class SkyEngine {
       }
     };
 
-    this._onPointerUp = (e) => {
+    this._onWindowPointerUp = (e) => {
       if (!this.pointers.has(e.pointerId)) return;
       this.pointers.delete(e.pointerId);
-      try { this.canvas.releasePointerCapture(e.pointerId); } catch { /* ignore */ }
       if (this.pointers.size === 0) {
+        const moved = this.dragMoved;
         this.isDragging = false;
         this.canvas.classList.remove("is-dragging");
         this.lastPinchDist = 0;
 
-        if (!this.introMode && this.dragMoved < 9) {
-          const radius = e.pointerType === "touch" ? 44 : 34;
-          const hit = this.pickAt(e.clientX, e.clientY, radius);
-          if (hit) {
-            if (hit.type === "wish") {
-              hit.shooter.caught = true;
-              hit.shooter.age = Math.max(hit.shooter.age, hit.shooter.life - 0.12);
-              this.wishRipples.push({ x: hit.x, y: hit.y, age: 0, life: 0.95 });
-              this.callbacks.onWish?.(hit.x, hit.y);
-            } else {
-              this.callbacks.onClick?.(hit, e.pointerType === "touch");
-            }
-          } else {
-            const now = performance.now();
-            if (now - this.lastTapTime < 310 && Math.hypot(e.clientX - this.lastTapX, e.clientY - this.lastTapY) < 42) {
-              this.resetView();
-              this.lastTapTime = 0;
-            } else {
-              this.lastTapTime = now;
-              this.lastTapX = e.clientX; this.lastTapY = e.clientY;
-              this.callbacks.onEmptyClick?.();
-            }
-          }
+        if (!this.introMode && moved < (e.pointerType === "touch" ? 14 : 9)) {
+          this._handleTapOrClick(e.clientX, e.clientY, e.pointerType === "touch");
         }
       }
     };
@@ -1476,6 +1231,10 @@ export class SkyEngine {
       }
     };
 
+    this._onTouchMoveGuard = (e) => {
+      if (!this.introMode) e.preventDefault();
+    };
+
     this._onWheel = (e) => {
       if (this.introMode) return;
       e.preventDefault();
@@ -1485,12 +1244,15 @@ export class SkyEngine {
       this.goal.radius = clamp(this.goal.radius * factor, this.minRadius, 190);
       if (e.deltaY < 0 && this.goal.radius < 78) {
         this.goal.tx += (0 - this.goal.tx) * 0.08;
-        this.goal.ty += (0.72 - this.goal.ty) * 0.08;
+        this.goal.ty += (1.2 - this.goal.ty) * 0.08;
         this.goal.tz += (0 - this.goal.tz) * 0.08;
       }
       this.callbacks.onInteract?.();
     };
 
+    window.addEventListener("pointermove", this._onWindowPointerMove, { passive: true });
+    window.addEventListener("pointerup", this._onWindowPointerUp);
+    window.addEventListener("pointercancel", this._onWindowPointerUp);
     this._rebindCanvasEvents();
   }
 
@@ -1498,10 +1260,8 @@ export class SkyEngine {
     const c = this.canvas;
     c.addEventListener("webglcontextlost", this._onContextLost);
     c.addEventListener("pointerdown", this._onPointerDown);
-    c.addEventListener("pointermove", this._onPointerMove);
-    c.addEventListener("pointerup", this._onPointerUp);
-    c.addEventListener("pointercancel", this._onPointerUp);
     c.addEventListener("pointerleave", this._onPointerLeave);
+    c.addEventListener("touchmove", this._onTouchMoveGuard, { passive: false });
     c.addEventListener("wheel", this._onWheel, { passive: false });
   }
 
@@ -1509,19 +1269,22 @@ export class SkyEngine {
     cancelAnimationFrame(this.rafId);
     clearInterval(this.fallbackTimer);
     window.removeEventListener("resize", this._onResize);
+    window.removeEventListener("blur", this._onWindowBlur);
+    document.removeEventListener("visibilitychange", this._onVisibility);
+    window.removeEventListener("pointermove", this._onWindowPointerMove);
+    window.removeEventListener("pointerup", this._onWindowPointerUp);
+    window.removeEventListener("pointercancel", this._onWindowPointerUp);
     const c = this.canvas;
     c.removeEventListener("webglcontextlost", this._onContextLost);
     c.removeEventListener("pointerdown", this._onPointerDown);
-    c.removeEventListener("pointermove", this._onPointerMove);
-    c.removeEventListener("pointerup", this._onPointerUp);
-    c.removeEventListener("pointercancel", this._onPointerUp);
     c.removeEventListener("pointerleave", this._onPointerLeave);
+    c.removeEventListener("touchmove", this._onTouchMoveGuard);
     c.removeEventListener("wheel", this._onWheel);
   }
 
   _loop(now) {
     this.lastRafAt = now;
-    this._stepFrame(now, true);
+    this._stepFrame(now);
     this.rafId = requestAnimationFrame(this._loop);
   }
 
@@ -1567,7 +1330,7 @@ export class SkyEngine {
       this.cam.tz += (this.goal.tz - this.cam.tz) * damp;
     }
 
-    const pAmp = this.introMode ? 0.03 : 0.018;
+    const pAmp = this.introMode ? 0.025 : 0.016;
     const effTheta = this.cam.theta + this.mouseParallaxX * pAmp;
     const effPhi = clamp(this.cam.phi + this.mouseParallaxY * pAmp * 0.65, 0.18, Math.PI - 0.18);
 
@@ -1587,7 +1350,6 @@ export class SkyEngine {
 
     const audio = this.callbacks.getAudioEnergy?.(this.elapsed) || { bass: 0, shimmer: 0, overall: 0 };
 
-    // Continuous meteor shower + periodic big catchable Wish Bolides
     if (!this.introMode) {
       if (this.elapsed >= this.nextSoloMeteor) {
         this._spawnMeteor({ bolide: Math.random() < 0.25 });
@@ -1656,7 +1418,7 @@ export class SkyEngine {
     if (gl.isContextLost()) { this._switchToCanvas2D(); return; }
     const t = this.elapsed;
 
-    // 1. Domain-warped Milky Way band + Barnard dark dust rifts + H-II emission clouds
+    // 1. Lightweight Milky Way band + Barnard dark dust rift
     gl.disable(gl.BLEND);
     gl.useProgram(this.progNebula);
     this._bindAttrib(this.bufQuad, this.uNeb.aPos, 2);
@@ -1676,7 +1438,7 @@ export class SkyEngine {
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
 
-    // 2. Distant Milky Way + 7 Open/Globular Star Clusters (6,000 stars!)
+    // 2. Distant Milky Way + 7 Open/Globular Star Clusters
     gl.useProgram(this.progBg);
     this._bindAttrib(this.bufBgPos, this.uBg.aPos, 3);
     this._bindAttrib(this.bufBgCol, this.uBg.aColor, 3);
@@ -1705,11 +1467,22 @@ export class SkyEngine {
       this._bindAttrib(this.bufHeartLineAlpha, this.uLine.aAlpha, 1);
       gl.uniformMatrix4fv(this.uLine.uVP, false, this.vpMat);
       gl.uniform3f(this.uLine.uColor, 1.0, 0.81, 0.72);
-      gl.uniform1f(this.uLine.uOpacity, heartReveal * 0.22);
+      gl.uniform1f(this.uLine.uOpacity, heartReveal * (0.20 + 0.05 * Math.sin(t * 1.4)));
       gl.drawArrays(gl.LINES, 0, this.layout.heartLineCount);
     }
 
-    // 4. All 1,405 interactive photo stars (+ 36 bright champagne-gold Favorites!)
+    // 3b. Secret golden constellation lines connecting Favorites when in "★ Favs" filter mode
+    if (this.activeYear === -1 && this.layout.favLineCount > 0) {
+      gl.useProgram(this.progLine);
+      this._bindAttrib(this.bufFavLines, this.uLine.aPos, 3);
+      this._bindAttrib(this.bufFavLineAlpha, this.uLine.aAlpha, 1);
+      gl.uniformMatrix4fv(this.uLine.uVP, false, this.vpMat);
+      gl.uniform3f(this.uLine.uColor, 1.0, 0.88, 0.60);
+      gl.uniform1f(this.uLine.uOpacity, 0.28 + audio.shimmer * 0.12);
+      gl.drawArrays(gl.LINES, 0, this.layout.favLineCount);
+    }
+
+    // 4. All 1,405 interactive photo stars (+ 36 luminous champagne-gold Favorites!)
     gl.useProgram(this.progStars);
     this._bindAttrib(this.bufPos, this.uStar.aPos, 3);
     this._bindAttrib(this.bufCol, this.uStar.aColor, 3);
@@ -1731,60 +1504,14 @@ export class SkyEngine {
     gl.uniform1f(this.uStar.uAudioShimmer, audio.shimmer);
     gl.drawArrays(gl.POINTS, 0, this.count);
 
-    // 4b. 36 Realistically Textured Spinning Planets (single draw call, back-to-front sorted!)
-    if (this.planetCount > 0) {
-      const m = this.vpMat;
-      const order = this._planetSortOrder;
-      for (let i = 0; i < order.length; i++) {
-        const p = order[i].p;
-        order[i].cw = m[3] * p.x + m[7] * p.y + m[11] * p.z + m[15];
-      }
-      order.sort((a, b) => b.cw - a.cw);
-      const idxArr = this._planetIndices;
-      let ptr = 0;
-      for (let i = 0; i < order.length; i++) {
-        if (order[i].cw <= 1.2) continue;
-        const b = order[i].idx * 4;
-        idxArr[ptr++] = b; idxArr[ptr++] = b + 1; idxArr[ptr++] = b + 2;
-        idxArr[ptr++] = b; idxArr[ptr++] = b + 2; idxArr[ptr++] = b + 3;
-      }
-      if (ptr > 0) {
-        gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-        gl.useProgram(this.progPlanets);
-        this._bindAttrib(this.bufPCorner, this.uPlanet.aCorner, 2);
-        this._bindAttrib(this.bufPCenter, this.uPlanet.aCenter, 3);
-        this._bindAttrib(this.bufPParams, this.uPlanet.aParams, 4);
-        this._bindAttrib(this.bufPRing,   this.uPlanet.aRing,   4);
-        this._bindAttrib(this.bufPExtra,  this.uPlanet.aExtra,  4);
-        this._bindAttrib(this.bufPMeta,   this.uPlanet.aMeta,   2);
-        gl.uniformMatrix4fv(this.uPlanet.uVP, false, this.vpMat);
-        gl.uniform3f(this.uPlanet.uRight, this.basis.rx, this.basis.ry, this.basis.rz);
-        gl.uniform3f(this.uPlanet.uUp, this.basis.ux, this.basis.uy, this.basis.uz);
-        gl.uniform1f(this.uPlanet.uHeight, this.height * this.dpr);
-        gl.uniform1f(this.uPlanet.uDpr, this.dpr);
-        gl.uniform1f(this.uPlanet.uHoverIdx, this.hoverIdx);
-        gl.uniform1f(this.uPlanet.uSelectIdx, this.selectIdx);
-        gl.uniform1f(this.uPlanet.uActiveYear, this.activeYear);
-        gl.uniform1f(this.uPlanet.uAudioBass, audio.bass);
-        gl.uniform1f(this.uPlanet.uTime, t);
-        gl.activeTexture(gl.TEXTURE0);
-        gl.bindTexture(gl.TEXTURE_2D, this.texPlanetAtlas);
-        gl.uniform1i(this.uPlanet.uAtlas, 0);
-        gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.bufPIdx);
-        gl.bufferSubData(gl.ELEMENT_ARRAY_BUFFER, 0, idxArr.subarray(0, ptr));
-        gl.drawElements(gl.TRIANGLES, ptr, gl.UNSIGNED_SHORT, 0);
-        gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
-      }
-    }
-
-    // 5. Crisp audio-reactive Polaris North Star right in the center of the heart
+    // 5. Crisp audio-reactive Polaris North Star crowning the top of the heart
     const ns = this.layout.northStar;
     const northProj = this.projectNorthStar();
     const nDist = northProj ? northProj.w : this.cam.radius;
     const northPulse = (this.northHovered || this.northSelected)
       ? 1.0
       : Math.min(1.0, 0.3 + 0.25 * Math.sin(t * 2.0) + audio.bass * 0.58);
-    const worldSize = clamp(nDist * 0.058, 1.35, 8.8) * (0.94 + northPulse * 0.16);
+    const worldSize = clamp(nDist * 0.072, 1.45, 9.8) * (0.94 + northPulse * 0.16);
 
     gl.useProgram(this.progNorth);
     this._bindAttrib(this.bufNorthQuad, this.uNorth.aCorner, 2);

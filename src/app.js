@@ -1,8 +1,8 @@
-import { SITE_CONFIG } from "./config.js?v=20261231v7";
-import { SkyEngine } from "./sky-engine.js?v=20261231v7";
-import { AmbientAudio } from "./audio.js?v=20261231v7";
-import { IntroSceneFX } from "./intro-scene.js?v=20261231v7";
-import { SkyOverlayFX } from "./mouse-trail.js?v=20261231v7";
+import { SITE_CONFIG } from "./config.js?v=20261231v8";
+import { SkyEngine } from "./sky-engine.js?v=20261231v8";
+import { AmbientAudio } from "./audio.js?v=20261231v8";
+import { IntroSceneFX } from "./intro-scene.js?v=20261231v8";
+import { SkyOverlayFX } from "./mouse-trail.js?v=20261231v8";
 
 // High-speed LRU Image Cache with priority hints and decoded image retention
 class MediaCache {
@@ -198,6 +198,7 @@ let lightboxIdx = -1;
 let lbToken = 0;
 let slideshowTimer = null;
 let activeYear = 0;
+let wishCount = 0;
 let toastTimer = null;
 let cardHoverGrace = null;
 let wishIdx = 0;
@@ -240,7 +241,9 @@ function hydrateConfig() {
 
 function buildYearPills() {
   const counts = new Map();
+  let favTotal = 0;
   for (const it of items) {
+    if (it.f) favTotal++;
     if (!it.t) continue;
     const y = new Date(it.t).getFullYear();
     counts.set(y, (counts.get(y) || 0) + 1);
@@ -248,24 +251,31 @@ function buildYearPills() {
   const years = [...counts.keys()].sort((a, b) => a - b);
   yearFilterEl.innerHTML = "";
 
-  const makePill = (year, label) => {
+  const makePill = (val, label, extraClass = "") => {
     const btn = document.createElement("button");
     btn.type = "button";
-    btn.className = "year-pill" + (year === activeYear ? " is-active" : "");
+    btn.className = "year-pill" + (extraClass ? ` ${extraClass}` : "") + (val === activeYear ? " is-active" : "");
     btn.textContent = label;
     btn.addEventListener("click", () => {
-      activeYear = year;
-      engine?.setYearFilter(year);
+      activeYear = val;
+      engine?.setYearFilter(val);
       for (const el of yearFilterEl.children) el.classList.remove("is-active");
       btn.classList.add("is-active");
       hideCard();
-      showToast(year === 0 ? `Showing all ${items.length.toLocaleString()} stars` : `${year} · ${counts.get(year).toLocaleString()} memories`, 2200);
+      if (val === -1) {
+        showToast(`★ ${favTotal} favorite stars forming a golden constellation`, 2800);
+      } else if (val === 0) {
+        showToast(`Showing all ${items.length.toLocaleString()} stars`, 2200);
+      } else {
+        showToast(`${val} · ${counts.get(val).toLocaleString()} memories`, 2200);
+      }
       warmVisibleStars();
     });
     return btn;
   };
 
   yearFilterEl.appendChild(makePill(0, "All"));
+  if (favTotal > 0) yearFilterEl.appendChild(makePill(-1, "★ Favs", "year-pill-fav"));
   for (const y of years) yearFilterEl.appendChild(makePill(y, String(y)));
 }
 
@@ -556,11 +566,12 @@ function returnToHilltop() {
 }
 
 function handleWishCatch(x, y) {
+  wishCount++;
   overlayFX?.burstWish(x, y);
   audio?.playWishChime();
   const msg = SITE_CONFIG.wishMessages[wishIdx % SITE_CONFIG.wishMessages.length];
   wishIdx++;
-  showToast(msg, 3800);
+  showToast(`Wish #${wishCount} · ${msg}`, 3800);
 }
 
 function updateDepthUI(progress, heartReveal) {

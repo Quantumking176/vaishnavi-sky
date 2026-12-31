@@ -1,6 +1,7 @@
 /**
  * Whisper-thin PC cursor stardust comet trail + expanding golden
  * ripple waves whenever a "Make a Wish" shooting star is caught!
+ * Demand-driven rAF: sleeps at 0% CPU/GPU whenever there is nothing to draw.
  */
 export class SkyOverlayFX {
   constructor(canvas) {
@@ -8,11 +9,11 @@ export class SkyOverlayFX {
     this.ctx = canvas.getContext("2d");
     this.width = window.innerWidth;
     this.height = window.innerHeight;
-    this.dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    this.dpr = Math.min(window.devicePixelRatio || 1, 1.35);
     this.enabled = false;
-    this.trail = [];   // { x, y, age, life }
-    this.sparks = [];  // { x, y, vx, vy, age, life, r, warm }
-    this.ripples = []; // { x, y, age, life }
+    this.trail = [];
+    this.sparks = [];
+    this.ripples = [];
     this.lastPos = null;
     this.rafId = 0;
     this.lastTime = performance.now();
@@ -21,13 +22,13 @@ export class SkyOverlayFX {
     this._onMove = (e) => {
       if (!this.enabled || e.pointerType === "touch") return;
       const x = e.clientX, y = e.clientY;
-      this.trail.push({ x, y, age: 0, life: 0.48 });
-      if (this.trail.length > 34) this.trail.shift();
+      this.trail.push({ x, y, age: 0, life: 0.45 });
+      if (this.trail.length > 28) this.trail.shift();
 
       if (this.lastPos) {
         const d = Math.hypot(x - this.lastPos.x, y - this.lastPos.y);
-        if (d > 6) {
-          const count = Math.min(3, Math.floor(d / 12));
+        if (d > 8) {
+          const count = Math.min(2, Math.floor(d / 14));
           for (let i = 0; i < count; i++) {
             this.sparks.push({
               x: x + (Math.random() - 0.5) * 6,
@@ -35,15 +36,16 @@ export class SkyOverlayFX {
               vx: (Math.random() - 0.5) * 24,
               vy: (Math.random() - 0.5) * 24 - 6,
               age: 0,
-              life: 0.42 + Math.random() * 0.42,
-              r: 0.8 + Math.random() * 1.4,
+              life: 0.4 + Math.random() * 0.36,
+              r: 0.8 + Math.random() * 1.3,
               warm: Math.random() < 0.45,
             });
           }
-          if (this.sparks.length > 90) this.sparks.splice(0, this.sparks.length - 90);
+          if (this.sparks.length > 60) this.sparks.splice(0, this.sparks.length - 60);
         }
       }
       this.lastPos = { x, y };
+      this._kick();
     };
     this._onLeave = () => { this.lastPos = null; };
 
@@ -52,13 +54,19 @@ export class SkyOverlayFX {
     window.addEventListener("pointerleave", this._onLeave);
     this.resize();
     this._loop = this._loop.bind(this);
-    this.rafId = requestAnimationFrame(this._loop);
+  }
+
+  _kick() {
+    if (!this.rafId) {
+      this.lastTime = performance.now();
+      this.rafId = requestAnimationFrame(this._loop);
+    }
   }
 
   resize() {
     this.width = window.innerWidth;
     this.height = window.innerHeight;
-    this.dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    this.dpr = Math.min(window.devicePixelRatio || 1, 1.35);
     this.canvas.width = Math.max(1, Math.floor(this.width * this.dpr));
     this.canvas.height = Math.max(1, Math.floor(this.height * this.dpr));
     this.canvas.style.width = `${this.width}px`;
@@ -70,29 +78,34 @@ export class SkyOverlayFX {
     this.enabled = !!on;
     if (!on) {
       this.trail = [];
+      this.sparks = [];
+      this.ripples = [];
       this.lastPos = null;
+      if (this.rafId) {
+        cancelAnimationFrame(this.rafId);
+        this.rafId = 0;
+      }
+      this.ctx.clearRect(0, 0, this.width, this.height);
     }
   }
 
-  /**
-   * Celebratory golden wish-ripple + stardust burst right where she caught the meteor.
-   */
   burstWish(x, y) {
-    this.ripples.push({ x, y, age: 0, life: 1.05 });
-    this.ripples.push({ x, y, age: -0.14, life: 1.15 });
-    for (let i = 0; i < 24; i++) {
-      const ang = (i / 24) * Math.PI * 2 + (Math.random() - 0.5) * 0.25;
-      const spd = 48 + Math.random() * 115;
+    this.ripples.push({ x, y, age: 0, life: 1.0 });
+    this.ripples.push({ x, y, age: -0.14, life: 1.1 });
+    for (let i = 0; i < 20; i++) {
+      const ang = (i / 20) * Math.PI * 2 + (Math.random() - 0.5) * 0.25;
+      const spd = 48 + Math.random() * 110;
       this.sparks.push({
         x, y,
         vx: Math.cos(ang) * spd,
         vy: Math.sin(ang) * spd,
         age: 0,
-        life: 0.72 + Math.random() * 0.55,
-        r: 1.3 + Math.random() * 2.0,
+        life: 0.68 + Math.random() * 0.5,
+        r: 1.3 + Math.random() * 1.9,
         warm: i % 3 !== 0,
       });
     }
+    this._kick();
   }
 
   _loop(now) {
@@ -102,7 +115,6 @@ export class SkyOverlayFX {
 
     ctx.clearRect(0, 0, this.width, this.height);
 
-    // 1. Subtle tapered stardust ribbon following PC cursor
     for (let i = this.trail.length - 1; i >= 0; i--) {
       this.trail[i].age += dt;
       if (this.trail[i].age >= this.trail[i].life) this.trail.splice(i, 1);
@@ -116,7 +128,7 @@ export class SkyOverlayFX {
         const lifeT = 1 - b.age / b.life;
         const posT = i / this.trail.length;
         ctx.strokeStyle = `rgba(255, 232, 188, ${(lifeT * posT * 0.36).toFixed(3)})`;
-        ctx.lineWidth = Math.max(0.6, posT * 2.4 * lifeT);
+        ctx.lineWidth = Math.max(0.6, posT * 2.2 * lifeT);
         ctx.beginPath();
         ctx.moveTo(a.x, a.y);
         ctx.lineTo(b.x, b.y);
@@ -124,7 +136,6 @@ export class SkyOverlayFX {
       }
     }
 
-    // 2. Drifting stardust sparks & wish burst particles
     for (let i = this.sparks.length - 1; i >= 0; i--) {
       const s = this.sparks[i];
       s.age += dt;
@@ -145,7 +156,6 @@ export class SkyOverlayFX {
       ctx.fill();
     }
 
-    // 3. Expanding golden wish ripples
     for (let i = this.ripples.length - 1; i >= 0; i--) {
       const r = this.ripples[i];
       r.age += dt;
@@ -164,6 +174,11 @@ export class SkyOverlayFX {
       ctx.stroke();
     }
 
-    this.rafId = requestAnimationFrame(this._loop);
+    // Sleep cleanly when empty so idle mobile CPU/GPU usage is 0%!
+    if (this.trail.length || this.sparks.length || this.ripples.length) {
+      this.rafId = requestAnimationFrame(this._loop);
+    } else {
+      this.rafId = 0;
+    }
   }
 }

@@ -1,6 +1,4 @@
-import { PLANET_ARCHETYPES, PLANET_COUNT } from "./planet-textures.js?v=20261231v7";
-
-// Deterministic PRNG (Mulberry32) so every star & planet keeps its exact position
+// Deterministic PRNG (Mulberry32) so every star keeps its exact position
 function mulberry32(seed) {
   let a = seed >>> 0;
   return function next() {
@@ -56,10 +54,9 @@ export const MILKY_WAY_CORE_DIR = normalize3(_mwCore[0], _mwCore[1], _mwCore[2])
 
 /**
  * Full-sky cosmos with deep multi-layered Milky Way band, Barnard dark dust
- * rifts, 7 open/globular star clusters, 36 realistic textured Favorite PLANETS
- * scattered gracefully across the sky & heart, foreground parallax dust motes,
- * and a hidden sculptural 3D Heart core with the radiant Polaris North Star
- * right in its exact center.
+ * rifts, 7 open/globular star clusters, 36 luminous champagne-gold Favorite
+ * stars scattered across the sky & heart, foreground dust motes, and a hidden
+ * sculptural 3D Heart core crowned by the radiant Polaris North Star on top.
  */
 export function buildStarLayout(items) {
   const count = Array.isArray(items) ? items.length : items;
@@ -79,7 +76,7 @@ export function buildStarLayout(items) {
   const phases = new Float32Array(count);
   const groups = new Float32Array(count); // 0 = sky, 1 = heart
   const years = new Float32Array(count);
-  const favs = new Float32Array(count);   // 1 = favorite planet world
+  const favs = new Float32Array(count);   // 1 = bright golden favorite star
 
   for (let i = 0; i < count; i++) {
     const it = Array.isArray(items) ? items[i] : null;
@@ -87,73 +84,39 @@ export function buildStarLayout(items) {
     favs[i] = it?.f ? 1.0 : 0.0;
   }
 
-  // First count how many favorite planets land in the open sky vs inside the heart
+  // Spread the open-sky favorite stars evenly across the celestial dome (Fibonacci sphere)
+  // so her 36 special golden stars gleam across the whole sky with zero crowding!
   const skyFavIndices = [];
-  const heartFavIndices = [];
   for (let slot = 0; slot < count; slot++) {
     const idx = order[slot];
-    if (favs[idx] > 0.5) {
-      if (slot < heartCount) heartFavIndices.push(idx);
-      else skyFavIndices.push(idx);
-    }
+    if (favs[idx] > 0.5 && slot >= heartCount) skyFavIndices.push(idx);
   }
-
-  // Pre-assign evenly spaced Fibonacci-sphere + gentle jitter positions for all sky planets
-  // so no two planets ever crowd or block each other from the landing view or while orbiting!
-  const skyPlanetPos = new Map();
+  const skyFavPos = new Map();
   const goldenAngle = Math.PI * (3 - Math.sqrt(5));
-  const totalSkyP = skyFavIndices.length;
-  for (let p = 0; p < totalSkyP; p++) {
-    const idx = skyFavIndices[p];
-    const yNorm = 1 - ((p + 0.5) / Math.max(1, totalSkyP)) * 2; // +1 .. -1
+  for (let k = 0; k < skyFavIndices.length; k++) {
+    const idx = skyFavIndices[k];
+    const yNorm = 1 - ((k + 0.5) / Math.max(1, skyFavIndices.length)) * 2;
     const radAtY = Math.sqrt(Math.max(0.08, 1 - yNorm * yNorm));
-    const theta = goldenAngle * p + 0.65 + (rand() - 0.5) * 0.24;
-    // Keep planets nicely distributed in mid-sky (r = 56..98) so they feel realistic & crisp
-    const r = 56 + (p % 3) * 14 + rand() * 14;
+    const theta = goldenAngle * k + 0.65 + (rand() - 0.5) * 0.25;
+    const r = 54 + (k % 3) * 16 + rand() * 14;
     let x = Math.cos(theta) * radAtY * r;
-    let y = yNorm * r * 0.62 + (rand() - 0.5) * 5;
+    let y = yNorm * r * 0.68 + (rand() - 0.5) * 5;
     let z = Math.sin(theta) * radAtY * r * 0.88;
-    // Gently nudge away from dead-center axis so no planet blocks the Heart & central North Star
-    if (Math.hypot(x, y) < 26) {
-      const ang = Math.atan2(y || 1, x || 1);
-      x = Math.cos(ang) * 30;
-      y = Math.sin(ang) * 30;
+    // Keep clear of the North Star directly above the heart
+    if (Math.hypot(x, y - 4.0) < 18) {
+      const ang = Math.atan2(y - 4.0 || 1, x || 1);
+      x = Math.cos(ang) * 22;
+      y = 4.0 + Math.sin(ang) * 22;
     }
-    skyPlanetPos.set(idx, [x, y, z]);
+    skyFavPos.set(idx, [x, y, z]);
   }
 
-  // Place the 10 heart favorite mini-planets on evenly spaced, non-overlapping anchors
-  // gracefully orbiting inside the heart silhouette around the central North Star (0, 0.72)!
-  const heartPlanetAnchors = [
-    [-2.85,  2.85,  0.45],
-    [ 2.75,  2.95, -0.35],
-    [-4.15,  1.05, -0.55],
-    [ 4.10,  1.15,  0.52],
-    [-3.15, -1.35,  0.38],
-    [ 3.10, -1.30, -0.42],
-    [-1.45, -2.75, -0.28],
-    [ 1.55, -2.70,  0.34],
-    [ 0.00,  3.15, -0.62],
-    [ 0.05, -4.05,  0.22],
-    [-1.95,  1.65,  0.85],
-    [ 2.00,  1.60, -0.82],
-  ];
-  const heartPlanetPos = new Map();
-  for (let p = 0; p < heartFavIndices.length; p++) {
-    const idx = heartFavIndices[p];
-    const base = heartPlanetAnchors[p % heartPlanetAnchors.length];
-    heartPlanetPos.set(idx, [
-      base[0] + (rand() - 0.5) * 0.28,
-      base[1] + (rand() - 0.5) * 0.24,
-      base[2] + (rand() - 0.5) * 0.25,
-    ]);
-  }
-
-  // Astronomical blackbody star palette + rose heart
+  // Astronomical blackbody star palette + rose heart + warm gold favorites
   const colPearl = [1.0, 0.96, 0.91];
   const colChampagne = [1.0, 0.84, 0.62];
   const colRoseGold = [0.99, 0.69, 0.74];
   const colBlush = [0.97, 0.56, 0.68];
+  const colFavGold = [1.0, 0.89, 0.62];
 
   const colOBlue = [0.66, 0.82, 1.0];
   const colIce = [0.87, 0.93, 1.0];
@@ -163,13 +126,13 @@ export function buildStarLayout(items) {
   const colAmber = [1.0, 0.72, 0.48];
   const colLavender = [0.82, 0.77, 1.0];
 
-  const planets = [];
-  let planetCounter = 0;
+  const favIndices = [];
 
   for (let slot = 0; slot < count; slot++) {
     const idx = order[slot];
     const i3 = idx * 3;
     const isFav = favs[idx] > 0.5;
+    if (isFav) favIndices.push(idx);
     let x, y, z, col, size, isHeart;
 
     if (slot < heartCount) {
@@ -211,22 +174,22 @@ export function buildStarLayout(items) {
         z = Math.max(-2.0, Math.min(2.0, gaussian(rand) * 0.65 * thick));
       }
 
-      // Use evenly spaced non-overlapping anchors inside the heart for favorite mini-planets
-      if (isFav && heartPlanetPos.has(idx)) {
-        [x, y, z] = heartPlanetPos.get(idx);
+      if (isFav) {
+        col = lerpColor(colFavGold, colPearl, 0.25);
+        size = 2.1 + rand() * 0.45;
+      } else {
+        const ct = rand();
+        if (ct < 0.28) col = lerpColor(colPearl, colChampagne, rand());
+        else if (ct < 0.7) col = lerpColor(colChampagne, colRoseGold, rand());
+        else col = lerpColor(colRoseGold, colBlush, rand() * 0.8);
+        size = (onRim ? 0.94 : 0.74) + Math.pow(rand(), 2.8) * 0.68;
       }
-
-      const ct = rand();
-      if (ct < 0.28) col = lerpColor(colPearl, colChampagne, rand());
-      else if (ct < 0.7) col = lerpColor(colChampagne, colRoseGold, rand());
-      else col = lerpColor(colRoseGold, colBlush, rand() * 0.8);
-      size = (onRim ? 0.94 : 0.74) + Math.pow(rand(), 2.8) * 0.68;
     } else {
       isHeart = 0.0;
       const skyPick = rand();
 
-      if (isFav && skyPlanetPos.has(idx)) {
-        [x, y, z] = skyPlanetPos.get(idx);
+      if (isFav && skyFavPos.has(idx)) {
+        [x, y, z] = skyFavPos.get(idx);
       } else if (skyPick < 0.4) {
         const r = 44 + Math.pow(rand(), 0.72) * 155;
         const theta = rand() * Math.PI * 2;
@@ -253,13 +216,18 @@ export function buildStarLayout(items) {
         z = r * Math.sin(phi) * Math.sin(theta);
       }
 
-      const ct = rand();
-      if (ct < 0.28) col = lerpColor(colOBlue, colIce, rand());
-      else if (ct < 0.52) col = lerpColor(colIce, colWhite, rand());
-      else if (ct < 0.72) col = lerpColor(colWhite, colCream, rand());
-      else if (ct < 0.86) col = lerpColor(colIce, colLavender, rand() * 0.8);
-      else col = lerpColor(colGold, colAmber, rand() * 0.72);
-      size = 0.74 + Math.pow(rand(), 2.3) * 1.25;
+      if (isFav) {
+        col = lerpColor(colFavGold, [1.0, 0.96, 0.82], rand() * 0.35);
+        size = 2.45 + rand() * 0.55;
+      } else {
+        const ct = rand();
+        if (ct < 0.28) col = lerpColor(colOBlue, colIce, rand());
+        else if (ct < 0.52) col = lerpColor(colIce, colWhite, rand());
+        else if (ct < 0.72) col = lerpColor(colWhite, colCream, rand());
+        else if (ct < 0.86) col = lerpColor(colIce, colLavender, rand() * 0.8);
+        else col = lerpColor(colGold, colAmber, rand() * 0.72);
+        size = 0.76 + Math.pow(rand(), 2.3) * 1.45;
+      }
     }
 
     positions[i3] = x;
@@ -271,33 +239,6 @@ export function buildStarLayout(items) {
     sizes[idx] = size;
     phases[idx] = rand() * Math.PI * 2;
     groups[idx] = isHeart;
-
-    if (isFav) {
-      // Cycle cleanly through all 8 realistic planet archetypes (Saturn, Earth, Jupiter, Mars, Neptune, Europa, Venus, Rose Ringed!)
-      const typeId = planetCounter % PLANET_COUNT;
-      const arch = PLANET_ARCHETYPES[typeId];
-      planetCounter++;
-      // World-space sphere radius: delicate miniature jewel worlds inside the heart,
-      // graceful small planets scattered naturally across the open sky
-      const baseR = isHeart > 0.5
-        ? 0.24 + rand() * 0.08
-        : 0.94 + rand() * 0.42;
-      planets.push({
-        starIndex: idx,
-        x, y, z,
-        typeId,
-        worldRadius: baseR * arch.sizeMul,
-        inHeart: isHeart > 0.5,
-        phase: rand() * Math.PI * 2,
-        spin: arch.spin * (0.85 + rand() * 0.35),
-        hasRing: !!arch.ring,
-        ringTilt: arch.ringTilt,
-        ringRoll: arch.ringRoll + (rand() - 0.5) * 0.24,
-        rim: arch.rim,
-        oceanSpec: arch.oceanSpec,
-        year: years[idx],
-      });
-    }
   }
 
   // Smooth whisper constellation line along the exact sculptural heart curve
@@ -321,26 +262,53 @@ export function buildStarLayout(items) {
   }
   const heartLineVerts = heartLines.subarray(0, segPtr);
 
-  // Radiant golden Polaris North Star positioned directly in the CENTER of the heart!
+  // Subtle nearest-neighbor golden constellation links between her 36 Favorite stars
+  // (drawn softly only when filtering Favorites or hovering one of them!)
+  const favLinkSet = new Set();
+  const favLinks = [];
+  for (let a = 0; a < favIndices.length; a++) {
+    const ia = favIndices[a];
+    const ax = positions[ia * 3], ay = positions[ia * 3 + 1], az = positions[ia * 3 + 2];
+    let bestJ = -1, bestD2 = Infinity;
+    for (let b = 0; b < favIndices.length; b++) {
+      if (a === b) continue;
+      const ib = favIndices[b];
+      const d2 = (positions[ib * 3] - ax) ** 2 + (positions[ib * 3 + 1] - ay) ** 2 + (positions[ib * 3 + 2] - az) ** 2;
+      if (d2 < bestD2) { bestD2 = d2; bestJ = ib; }
+    }
+    if (bestJ >= 0) {
+      const key = ia < bestJ ? `${ia}-${bestJ}` : `${bestJ}-${ia}`;
+      if (!favLinkSet.has(key)) {
+        favLinkSet.add(key);
+        favLinks.push(
+          ax, ay, az,
+          positions[bestJ * 3], positions[bestJ * 3 + 1], positions[bestJ * 3 + 2]
+        );
+      }
+    }
+  }
+  const favLineVerts = new Float32Array(favLinks);
+
+  // Radiant golden Polaris North Star crowning the TOP of the heart!
   const northStar = {
     x: 0.0,
-    y: 0.72,
-    z: 0.0,
+    y: 8.3,
+    z: 0.4,
     color: [1.0, 0.9, 0.64],
     size: 4.8,
   };
 
   // =========================================================================
-  // DEEP REALISTIC MILKY WAY + 7 OPEN/GLOBULAR CLUSTERS (6,000 distant stars!)
+  // DEEP REALISTIC MILKY WAY + 7 OPEN/GLOBULAR CLUSTERS (distant star field)
   // =========================================================================
   const clusterDefs = [
-    { az: -2.02, lat: 0.14, r: 235, spread: 0.052, count: 210, palette: "pleiades", haze: [104, 168, 255] },
-    { az: -2.26, lat: -0.05, r: 255, spread: 0.04, count: 290, palette: "globular", haze: [255, 206, 138] },
-    { az: -1.66, lat: 0.02, r: 268, spread: 0.068, count: 215, palette: "nebula", haze: [232, 118, 166] },
-    { az: -2.56, lat: 0.06, r: 262, spread: 0.06, count: 165, palette: "teal", haze: [96, 198, 224] },
-    { az: -0.72, lat: 0.09, r: 252, spread: 0.074, count: 185, palette: "ice", haze: [136, 178, 255] },
-    { az: 1.05, lat: -0.08, r: 260, spread: 0.065, count: 185, palette: "lavender", haze: [176, 146, 255] },
-    { az: 2.38, lat: 0.05, r: 270, spread: 0.052, count: 170, palette: "globular", haze: [248, 198, 146] },
+    { az: -2.02, lat: 0.14, r: 235, spread: 0.052, count: 190, palette: "pleiades", haze: [104, 168, 255] },
+    { az: -2.26, lat: -0.05, r: 255, spread: 0.04, count: 250, palette: "globular", haze: [255, 206, 138] },
+    { az: -1.66, lat: 0.02, r: 268, spread: 0.068, count: 195, palette: "nebula", haze: [232, 118, 166] },
+    { az: -2.56, lat: 0.06, r: 262, spread: 0.06, count: 150, palette: "teal", haze: [96, 198, 224] },
+    { az: -0.72, lat: 0.09, r: 252, spread: 0.074, count: 165, palette: "ice", haze: [136, 178, 255] },
+    { az: 1.05, lat: -0.08, r: 260, spread: 0.065, count: 165, palette: "lavender", haze: [176, 146, 255] },
+    { az: 2.38, lat: 0.05, r: 270, spread: 0.052, count: 155, palette: "globular", haze: [248, 198, 146] },
   ];
 
   const clusterHalos = clusterDefs.map((cd) => {
@@ -356,8 +324,8 @@ export function buildStarLayout(items) {
     };
   });
 
-  const ambientCount = 1980;
-  const bandCount = 2600;
+  const ambientCount = 1650;
+  const bandCount = 2250;
   const clusterTotal = clusterDefs.reduce((s, c) => s + c.count, 0);
   const bgCount = ambientCount + bandCount + clusterTotal;
 
@@ -443,7 +411,7 @@ export function buildStarLayout(items) {
     }
   }
 
-  const dustCount = 132;
+  const dustCount = 120;
   const dustPositions = new Float32Array(dustCount * 3);
   const dustPhases = new Float32Array(dustCount);
   for (let i = 0; i < dustCount; i++) {
@@ -464,7 +432,9 @@ export function buildStarLayout(items) {
     groups,
     years,
     favs,
-    planets,
+    favIndices,
+    favLineVerts,
+    favLineCount: Math.floor(favLinks.length / 3),
     heartLineVerts,
     heartLineCount: Math.floor(segPtr / 3),
     northStar,
