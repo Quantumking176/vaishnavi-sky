@@ -2,8 +2,8 @@ import {
   buildStarLayout,
   MILKY_WAY_CORE_DIR,
   MILKY_WAY_NORMAL,
-} from "./stars-layout.js";
-import { Canvas2DBackend } from "./canvas-fallback.js";
+} from "./stars-layout.js?v=20261231v6";
+import { Canvas2DBackend } from "./canvas-fallback.js?v=20261231v6";
 
 // ---------- Minimal column-major mat4 math ----------
 function mat4Perspective(out, fovRad, aspect, near, far) {
@@ -137,7 +137,7 @@ const NEBULA_FS = `
   float fbm2(vec2 p) {
     float v = 0.0;
     float a = 0.5;
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < 3; i++) {
       v += a * noise2(p);
       p = p * 2.07 + vec2(3.7, 7.1);
       a *= 0.5;
@@ -158,16 +158,16 @@ const NEBULA_FS = `
     vec2 skyUv = vec2(atan(dir.z, dir.x) * 1.85, asin(clamp(galLat, -1.0, 1.0)) * 3.1);
     float slow = uTime * 0.005;
 
-    // Domain warping creates genuine wispy astronomical filaments instead of flat noise blobs
+    // Lightweight domain-warped filaments (keeps WebGL smooth & crash-free on mobile GPUs)
     vec2 warp = vec2(
-      fbm2(skyUv * 1.4 + vec2(slow, 1.2)),
-      fbm2(skyUv * 1.4 + vec2(5.2, -slow))
+      noise2(skyUv * 1.6 + vec2(slow, 1.2)),
+      noise2(skyUv * 1.6 + vec2(5.2, -slow))
     ) - 0.5;
 
-    float filaments = fbm2(skyUv * 2.3 + warp * 1.65);
-    float fineCloud = fbm2(skyUv * 4.8 - warp * 1.15 + vec2(2.4, 1.1));
-    float riftA = fbm2(skyUv * vec2(2.4, 5.4) + warp * 0.9);
-    float riftB = fbm2(skyUv * vec2(5.1, 8.8) + vec2(4.2, -1.7));
+    float filaments = fbm2(skyUv * 2.3 + warp * 1.5);
+    float fineCloud = fbm2(skyUv * 4.6 - warp * 1.1 + vec2(2.4, 1.1));
+    float riftA = fbm2(skyUv * vec2(2.5, 5.2) + warp * 0.85);
+    float riftB = noise2(skyUv * vec2(5.0, 8.6) + vec2(4.2, -1.7));
 
     float bandWide = exp(-galLat * galLat * 12.0);
     float bandSpine = exp(-galLat * galLat * 48.0);

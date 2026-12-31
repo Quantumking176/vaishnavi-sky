@@ -1,8 +1,8 @@
-import { SITE_CONFIG } from "./config.js";
-import { SkyEngine } from "./sky-engine.js";
-import { AmbientAudio } from "./audio.js";
-import { IntroSceneFX } from "./intro-scene.js";
-import { SkyOverlayFX } from "./mouse-trail.js";
+import { SITE_CONFIG } from "./config.js?v=20261231v6";
+import { SkyEngine } from "./sky-engine.js?v=20261231v6";
+import { AmbientAudio } from "./audio.js?v=20261231v6";
+import { IntroSceneFX } from "./intro-scene.js?v=20261231v6";
+import { SkyOverlayFX } from "./mouse-trail.js?v=20261231v6";
 
 // High-speed LRU Image Cache with priority hints and decoded image retention
 class MediaCache {
@@ -612,7 +612,7 @@ btnEnter.addEventListener("click", () => {
     hudTop.classList.remove("is-hidden");
     hudBottom.classList.remove("is-hidden");
     depthRail.classList.remove("is-hidden");
-    overlayFX?.setEnabled(!isCoarse);
+    overlayFX?.setEnabled(true);
     setTimeout(warmVisibleStars, 400);
   };
 
