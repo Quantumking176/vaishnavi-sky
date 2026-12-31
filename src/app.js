@@ -1,19 +1,20 @@
-import { SITE_CONFIG } from "./config.js?v=20261231v9";
-import { SkyEngine } from "./sky-engine.js?v=20261231v9";
-import { AmbientAudio } from "./audio.js?v=20261231v9";
-import { IntroSceneFX } from "./intro-scene.js?v=20261231v9";
-import { SkyOverlayFX } from "./mouse-trail.js?v=20261231v9";
+import { SITE_CONFIG } from "./config.js?v=20261231v10";
+import { SkyEngine } from "./sky-engine.js?v=20261231v10";
+import { AmbientAudio } from "./audio.js?v=20261231v10";
+import { IntroSceneFX } from "./intro-scene.js?v=20261231v10";
+import { SkyOverlayFX } from "./mouse-trail.js?v=20261231v10";
 
-// High-speed LRU Image Cache with priority hints and decoded image retention
+// High-speed LRU Image Cache with O(1) warm deduplication & high HTTP/2 concurrency
 class MediaCache {
-  constructor(previewLimit = 320, fullLimit = 28) {
+  constructor(previewLimit = 1500, fullLimit = 36) {
     this.previewLimit = previewLimit;
     this.fullLimit = fullLimit;
     this.previews = new Map();
     this.fulls = new Map();
     this.warmQueue = [];
+    this.warmQueuedSet = new Set();
     this.warmActive = 0;
-    this.maxConcurrentWarm = 4;
+    this.maxConcurrentWarm = 8;
     this.warmPaused = false;
   }
   _touch(map, key) {
@@ -25,7 +26,16 @@ class MediaCache {
   }
   getPreview(url) { return this._touch(this.previews, url); }
   getFull(url) { return this._touch(this.fulls, url); }
-  loadPreview(url, fb, p = "high") { return this.getPreview(url) || this._load(this.previews, this.previewLimit, url, fb, p); }
+  loadPreview(url, fb, p = "high") {
+    const existing = this.getPreview(url);
+    if (existing) {
+      if (p === "high" && "fetchPriority" in existing.img && !existing.ready) {
+        existing.img.fetchPriority = "high";
+      }
+      return existing;
+    }
+    return this._load(this.previews, this.previewLimit, url, fb, p);
+  }
   loadFull(url, fb, p = "high") { return this.getFull(url) || this._load(this.fulls, this.fullLimit, url, fb, p); }
   _load(map, limit, url, fallbackUrl, priority) {
     const img = new Image();
@@ -46,10 +56,13 @@ class MediaCache {
     map.set(url, entry);
     return entry;
   }
-  enqueueWarm(pairs) {
-    for (const p of pairs) {
-      if (this.previews.has(p.url) || this.warmQueue.some((q) => q.url === p.url)) continue;
-      this.warmQueue.push(p);
+  enqueueWarm(pairs, front = false) {
+    for (let i = front ? pairs.length - 1 : 0; front ? i >= 0 : i < pairs.length; front ? i-- : i++) {
+      const p = pairs[i];
+      if (!p || this.previews.has(p.url) || this.warmQueuedSet.has(p.url)) continue;
+      this.warmQueuedSet.add(p.url);
+      if (front) this.warmQueue.unshift(p);
+      else this.warmQueue.push(p);
     }
     this._pumpWarm();
   }
@@ -58,6 +71,7 @@ class MediaCache {
     if (this.warmPaused) return;
     while (this.warmActive < this.maxConcurrentWarm && this.warmQueue.length > 0) {
       const next = this.warmQueue.shift();
+      this.warmQueuedSet.delete(next.url);
       if (this.previews.has(next.url)) continue;
       this.warmActive++;
       this.loadPreview(next.url, next.fallback, "low").promise.finally(() => {
@@ -188,7 +202,7 @@ let engine = null;
 let introFX = null;
 let overlayFX = null;
 let audio = null;
-const cache = new MediaCache(320, 28);
+const cache = new MediaCache(1500, 36);
 
 let isCoarse = window.matchMedia("(pointer: coarse)").matches;
 let entered = false;
@@ -202,6 +216,7 @@ let wishCount = 0;
 let toastTimer = null;
 let cardHoverGrace = null;
 let hoverIntentTimer = null;
+let fullWarmTimer = null;
 let pendingHoverKey = null;
 let wishIdx = 0;
 let daysSinceStart = 0;
@@ -281,10 +296,20 @@ function buildYearPills() {
   for (const y of years) yearFilterEl.appendChild(makePill(y, String(y)));
 }
 
-function warmVisibleStars() {
+function warmVisibleStars(limit = 160) {
   if (!engine) return;
-  const idxs = engine.getVisiblePriorityIndices(42);
-  cache.enqueueWarm(idxs.map((i) => ({ url: previewUrl(items[i]), fallback: previewFallbackUrl(items[i]) })));
+  const idxs = engine.getVisiblePriorityIndices(limit);
+  cache.enqueueWarm(idxs.map((i) => ({ url: previewUrl(items[i]), fallback: previewFallbackUrl(items[i]) })), true);
+}
+
+// Start warming the 36 favorite star thumbnails in the background right away
+// so hovering her special stars feels instant!
+function warmFavoriteStars() {
+  const favPairs = [];
+  for (let i = 0; i < items.length; i++) {
+    if (items[i].f) favPairs.push({ url: previewUrl(items[i]), fallback: previewFallbackUrl(items[i]) });
+  }
+  if (favPairs.length) cache.enqueueWarm(favPairs, true);
 }
 
 // ---------- Floating On-Screen Star Card ----------
@@ -368,27 +393,34 @@ function showStarCard(index, pinned = false) {
     starCardIndex.textContent = `#${index + 1}`;
 
     const pUrl = previewUrl(item), pFb = previewFallbackUrl(item);
-    const cached = cache.getPreview(pUrl);
-    if (cached && cached.ready) {
-      starCardImg.src = cached.src;
+    const entry = cache.loadPreview(pUrl, pFb, "high");
+    if (entry.ready) {
+      starCardImg.onload = null;
+      starCardImg.onerror = null;
+      starCardImg.src = entry.src;
       starCardImg.classList.add("is-loaded");
     } else {
       starCardImg.classList.remove("is-loaded");
-      let triedFb = false;
-      starCardImg.onload = () => {
-        if (activeCard?.type === "star" && activeCard.index === index) {
+      starCardImg.removeAttribute("src");
+      entry.promise.then((resolvedSrc) => {
+        if (resolvedSrc && activeCard?.type === "star" && activeCard.index === index) {
+          starCardImg.src = resolvedSrc;
           starCardImg.classList.add("is-loaded");
-          cache.loadPreview(pUrl, pFb, "high");
         }
-      };
-      starCardImg.onerror = () => { if (!triedFb && pFb) { triedFb = true; starCardImg.src = pFb; } };
-      if ("fetchPriority" in starCardImg) starCardImg.fetchPriority = "high";
-      starCardImg.src = pUrl;
+      });
     }
 
-    if (!item.v) cache.loadFull(fullUrl(item), fullFallbackUrl(item), "high");
-    const neighbors = engine.findNearestNeighbors(index, 3);
-    cache.enqueueWarm(neighbors.map((ni) => ({ url: previewUrl(items[ni]), fallback: previewFallbackUrl(items[ni]) })));
+    // Defer HD lightbox preloading so it never steals bandwidth from the preview card!
+    clearTimeout(fullWarmTimer);
+    if (!item.v) {
+      fullWarmTimer = setTimeout(() => {
+        if (activeCard?.type === "star" && activeCard.index === index) {
+          cache.loadFull(fullUrl(item), fullFallbackUrl(item), "low");
+        }
+      }, 360);
+    }
+    const neighbors = engine.findNearestNeighbors(index, 4);
+    cache.enqueueWarm(neighbors.map((ni) => ({ url: previewUrl(items[ni]), fallback: previewFallbackUrl(items[ni]) })), true);
   }
 
   starCard.classList.add("is-visible");
@@ -416,7 +448,9 @@ function showNorthCard(pinned = false) {
 function hideCard() {
   clearTimeout(cardHoverGrace);
   clearTimeout(hoverIntentTimer);
+  clearTimeout(fullWarmTimer);
   hoverIntentTimer = null;
+  fullWarmTimer = null;
   pendingHoverKey = null;
   activeCard = null;
   starCard.classList.remove("is-visible", "is-favorite");
@@ -439,6 +473,7 @@ function handleHover(hit) {
     if (activeCard) {
       cardHoverGrace = setTimeout(() => { if (!activeCard?.pinned) hideCard(); }, 75);
     } else {
+      clearTimeout(fullWarmTimer);
       engine?.setHoverState(-1, false);
       updateCardAndReticle();
     }
@@ -476,13 +511,20 @@ function handleHover(hit) {
   engine?.setHoverState(hit.type === "star" ? hit.index : -1, hit.type === "north");
   updateCardAndReticle();
 
+  // Start fetching the tiny preview IMMEDIATELY (0ms!) while the 170ms dwell runs,
+  // so the photo is often already decoded & ready the moment the card blooms!
+  if (hit.type === "star" && items[hit.index]) {
+    const it = items[hit.index];
+    cache.loadPreview(previewUrl(it), previewFallbackUrl(it), "high");
+  }
+
   hoverIntentTimer = setTimeout(() => {
     hoverIntentTimer = null;
     if (activeCard?.pinned || !pendingHoverKey || pendingHoverKey.key !== key) return;
     pendingHoverKey = null;
     if (hit.type === "north") showNorthCard(false);
     else showStarCard(hit.index, false);
-  }, 210);
+  }, 170);
 }
 
 // ---------- Enlarged Lightbox ----------
@@ -685,7 +727,7 @@ btnEnter.addEventListener("click", () => {
     hudBottom.classList.remove("is-hidden");
     depthRail.classList.remove("is-hidden");
     overlayFX?.setEnabled(true);
-    setTimeout(warmVisibleStars, 400);
+    setTimeout(() => warmVisibleStars(180), 250);
   };
 
   if (introFX) {
@@ -777,11 +819,13 @@ async function init() {
   brandMeta.textContent = `${items.length.toLocaleString()} stars · ${daysSinceStart.toLocaleString()} days`;
   introSubtitle.textContent = `${items.length.toLocaleString()} stars across the Milky Way — and a secret at the heart.`;
   buildYearPills();
+  warmFavoriteStars();
 
   try {
     engine = new SkyEngine(canvas, items, {
       onHover: (hit) => handleHover(hit),
       onWish: (x, y) => handleWishCatch(x, y),
+      onCameraSettle: () => warmVisibleStars(140),
       getAudioEnergy: (t) => audio?.getEnergy(t) || { bass: 0, shimmer: 0, overall: 0 },
       onClick: (hit, isTouch) => {
         if (hit.type === "north") {

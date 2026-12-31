@@ -2,8 +2,8 @@ import {
   buildStarLayout,
   MILKY_WAY_CORE_DIR,
   MILKY_WAY_NORMAL,
-} from "./stars-layout.js?v=20261231v9";
-import { Canvas2DBackend } from "./canvas-fallback.js?v=20261231v9";
+} from "./stars-layout.js?v=20261231v10";
+import { Canvas2DBackend } from "./canvas-fallback.js?v=20261231v10";
 
 // ---------- Minimal column-major mat4 math ----------
 function mat4Perspective(out, fovRad, aspect, near, far) {
@@ -509,6 +509,7 @@ export class SkyEngine {
 
     this.mouseParallaxX = 0;
     this.mouseParallaxY = 0;
+    this._wheelWarmTimer = 0;
 
     this.hoverIdx = -1;
     this.selectIdx = -1;
@@ -792,6 +793,8 @@ export class SkyEngine {
   enterSky() {
     this.introMode = false;
     this.autoRotate = false;
+    this.mouseParallaxX = 0;
+    this.mouseParallaxY = 0;
     this.velTheta = 0;
     this.velPhi = 0;
     this.pointers.clear();
@@ -1173,10 +1176,6 @@ export class SkyEngine {
 
     this._onWindowPointerMove = (e) => {
       if (this.introMode) return;
-      if (e.pointerType !== "touch") {
-        this.mouseParallaxX = (e.clientX / Math.max(1, this.width)) * 2 - 1;
-        this.mouseParallaxY = (e.clientY / Math.max(1, this.height)) * 2 - 1;
-      }
 
       if (this.pointers.has(e.pointerId)) {
         const prev = this.pointers.get(e.pointerId);
@@ -1224,6 +1223,8 @@ export class SkyEngine {
 
         if (!this.introMode && moved < (e.pointerType === "touch" ? 14 : 9)) {
           this._handleTapOrClick(e.clientX, e.clientY, e.pointerType === "touch");
+        } else if (!this.introMode && moved >= 9) {
+          this.callbacks.onCameraSettle?.();
         }
       }
     };
@@ -1252,6 +1253,8 @@ export class SkyEngine {
         this.goal.tz += (0 - this.goal.tz) * 0.08;
       }
       this.callbacks.onInteract?.();
+      clearTimeout(this._wheelWarmTimer);
+      this._wheelWarmTimer = setTimeout(() => this.callbacks.onCameraSettle?.(), 240);
     };
 
     window.addEventListener("pointermove", this._onWindowPointerMove, { passive: true });
@@ -1272,6 +1275,7 @@ export class SkyEngine {
   destroy() {
     cancelAnimationFrame(this.rafId);
     clearInterval(this.fallbackTimer);
+    clearTimeout(this._wheelWarmTimer);
     window.removeEventListener("resize", this._onResize);
     window.removeEventListener("blur", this._onWindowBlur);
     document.removeEventListener("visibilitychange", this._onVisibility);
@@ -1334,9 +1338,10 @@ export class SkyEngine {
       this.cam.tz += (this.goal.tz - this.cam.tz) * damp;
     }
 
-    const pAmp = this.introMode ? 0.025 : 0.016;
-    const effTheta = this.cam.theta + this.mouseParallaxX * pAmp;
-    const effPhi = clamp(this.cam.phi + this.mouseParallaxY * pAmp * 0.65, 0.18, Math.PI - 0.18);
+    // Rock-solid camera in sky view: hovering the mouse NEVER shifts stars.
+    // Stars only move when the user actually drags/rotates or zooms!
+    const effTheta = this.cam.theta;
+    const effPhi = clamp(this.cam.phi, 0.18, Math.PI - 0.18);
 
     const sinPhi = Math.sin(effPhi);
     const ex = this.cam.tx + this.cam.radius * sinPhi * Math.sin(effTheta);

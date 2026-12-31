@@ -19,7 +19,7 @@ export const SITE_CONFIG = {
   introSceneMobileUrl: "./assets/intro-scene-mobile.webp",
 
   // Data file containing all photo/video links, timestamps & favorite flags
-  photosJsonUrl: "./data/photos.json?v=20261231v9",
+  photosJsonUrl: "./data/photos.json?v=20261231v10",
 
   // Background ambient track (automatically plays & drives gentle audio-reactive starlight)
   musicUrl: "./music.mp3",
@@ -57,9 +57,10 @@ export const SITE_CONFIG = {
   },
 
   // Google Photos dynamic sizing suffixes
+  // Fast compact preview (220px) loads rapidly on hover; crisp HD opens in lightbox.
   sizes: {
-    preview: "=w360-rw",
-    previewFallback: "=w360",
+    preview: "=w220-rw",
+    previewFallback: "=w220",
     fullDesktop: "=w1280-rw",
     fullMobile: "=w1080-rw",
     fullFallback: "=w1200",

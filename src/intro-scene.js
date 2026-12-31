@@ -269,7 +269,7 @@ export class IntroSceneFX {
       const p = Math.min(1, (now - this.warpStart) / 1100);
       const warpIntensity = Math.sin(p * Math.PI);
       const cx = w * 0.5;
-      const cy = h * 0.28;
+      const cy = h * 0.22;
       const diag = Math.hypot(w, h) * 0.72;
 
       const advance = 0.7 + warpIntensity * 2.4;

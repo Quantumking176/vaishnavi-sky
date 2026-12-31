@@ -1176,19 +1176,19 @@ button {
   z-index: 2;
 }
 
-/* Title & Enter the Sky button floated gracefully in the starry upper sky */
+/* Title & Enter the Sky button centered symmetrically in the starry upper sky */
 .intro-content {
   position: absolute;
   z-index: 4;
-  left: 34%;
-  top: 29%;
+  left: 50%;
+  top: 16%;
   transform: translate(-50%, -50%) scale(1);
-  max-width: min(460px, 86vw);
+  width: min(560px, 90vw);
   text-align: center;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 11px;
+  gap: 7px;
   opacity: 1;
   transition:
     opacity 320ms ease,
@@ -1205,8 +1205,9 @@ button {
 @media (max-width: 900px), (max-aspect-ratio: 4/5) {
   .intro-content {
     left: 50%;
-    top: 19%;
-    max-width: min(420px, 88vw);
+    top: 20%;
+    width: min(440px, 88vw);
+    gap: 9px;
   }
 }
 
@@ -1220,7 +1221,7 @@ button {
 .intro-title {
   font-family: var(--serif);
   font-weight: 500;
-  font-size: clamp(38px, 5.4vw, 66px);
+  font-size: clamp(36px, 4.8vw, 58px);
   line-height: 1.02;
   letter-spacing: 0.015em;
   color: #fff8ee;
@@ -1231,9 +1232,9 @@ button {
   font-size: clamp(12.5px, 1.5vw, 15px);
   font-weight: 300;
   letter-spacing: 0.02em;
-  color: rgba(242, 238, 230, 0.88);
-  text-shadow: 0 2px 14px rgba(4, 10, 26, 0.95);
-  margin-bottom: 6px;
+  color: rgba(242, 238, 230, 0.9);
+  text-shadow: 0 2px 16px rgba(4, 10, 26, 0.95);
+  margin-bottom: 4px;
 }
 
 .pill-btn {
