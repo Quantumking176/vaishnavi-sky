@@ -19,7 +19,7 @@ export const SITE_CONFIG = {
   introSceneMobileUrl: "./assets/intro-scene-mobile.webp",
 
   // Data file containing all photo/video links, timestamps & favorite flags
-  photosJsonUrl: "./data/photos.json?v=20261231v8",
+  photosJsonUrl: "./data/photos.json?v=20261231v9",
 
   // Background ambient track (automatically plays & drives gentle audio-reactive starlight)
   musicUrl: "./music.mp3",

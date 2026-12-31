@@ -2,8 +2,8 @@ import {
   buildStarLayout,
   MILKY_WAY_CORE_DIR,
   MILKY_WAY_NORMAL,
-} from "./stars-layout.js?v=20261231v8";
-import { Canvas2DBackend } from "./canvas-fallback.js?v=20261231v8";
+} from "./stars-layout.js?v=20261231v9";
+import { Canvas2DBackend } from "./canvas-fallback.js?v=20261231v9";
 
 // ---------- Minimal column-major mat4 math ----------
 function mat4Perspective(out, fovRad, aspect, near, far) {
@@ -965,14 +965,14 @@ export class SkyEngine {
     return out.slice(0, limit).map((x) => x.i);
   }
 
-  pickAt(sx, sy, maxDistPx = 36) {
+  pickAt(sx, sy, maxDistPx = 36, isHover = false) {
     // 1. Check active big "Make a Wish" shooting star first
     for (let i = this.shooters.length - 1; i >= 0; i--) {
       const s = this.shooters[i];
       if (!s.wish || s.caught) continue;
       const hp = this.projectPoint(s.x, s.y, s.z);
       if (!hp) continue;
-      if (Math.hypot(hp.x - sx, hp.y - sy) <= Math.max(50, maxDistPx + 14)) {
+      if (Math.hypot(hp.x - sx, hp.y - sy) <= Math.max(isHover ? 34 : 50, maxDistPx + 14)) {
         return { type: "wish", shooter: s, x: hp.x, y: hp.y };
       }
     }
@@ -983,18 +983,22 @@ export class SkyEngine {
     let bestHit = null;
     if (nsProj) {
       const nd = Math.hypot(nsProj.x - sx, nsProj.y - sy);
-      if (nd <= maxDistPx + 14) {
+      const nsRad = isHover ? Math.max(24, maxDistPx + 10) : maxDistPx + 14;
+      if (nd <= nsRad) {
         bestScore = nd * 0.68;
         bestHit = { type: "north", index: -1, x: nsProj.x, y: nsProj.y, dist: nd };
       }
     }
 
-    // 3. Magnetic picking across all 1,405 photo stars (favorites get subtle extra priority)
+    // 3. Tight precise picking for PC hover so gliding across open sky stays clean & photo-free;
+    //    generous magnetic picking for clicks & mobile taps!
     const pos = this.layout.positions;
     const yrs = this.layout.years;
     const favs = this.layout.favs;
     const m = this.vpMat;
     const w = this.width, h = this.height;
+    const maxFavDist = isHover ? maxDistPx + 7 : maxDistPx;
+    const maxFavD2 = maxFavDist * maxFavDist;
     const maxD2 = maxDistPx * maxDistPx;
 
     for (let i = 0; i < this.count; i++) {
@@ -1008,9 +1012,9 @@ export class SkyEngine {
       const py = (1.0 - ((m[1] * wx + m[5] * wy + m[9] * wz + m[13]) / cw * 0.5 + 0.5)) * h;
       const dx = px - sx, dy = py - sy;
       const d2 = dx * dx + dy * dy;
-      if (d2 > maxD2) continue;
+      if (d2 > (isFav ? maxFavD2 : maxD2)) continue;
       const d = Math.sqrt(d2);
-      const score = d + cw * 0.025 - (isFav ? 6.0 : 0);
+      const score = d + cw * 0.025 - (isFav ? 5.0 : 0);
       if (score < bestScore) {
         bestScore = score;
         bestHit = { type: "star", index: i, x: px, y: py, dist: d };
@@ -1200,10 +1204,10 @@ export class SkyEngine {
         return;
       }
 
-      // Hover detection only when hovering directly over the sky canvas on PC
+      // Tight hover detection when gliding directly over a star on PC
       if (e.pointerType !== "touch" && e.target === this.canvas) {
         this.lastHoverPos = { x: e.clientX, y: e.clientY };
-        const hit = this.pickAt(e.clientX, e.clientY, 34);
+        const hit = this.pickAt(e.clientX, e.clientY, 15, true);
         this.callbacks.onHover?.(hit && hit.type !== "wish" ? hit : null, e.clientX, e.clientY);
         if (hit?.type === "wish") this.canvas.classList.add("is-hovering");
       }
@@ -1408,8 +1412,7 @@ export class SkyEngine {
     this.callbacks.onFrame?.();
 
     if (!this.introMode && !this.isDragging && !this.touchDevice && this.lastHoverPos && (Math.abs(this.velTheta) + Math.abs(this.velPhi)) > 0.0004) {
-      const hit = this.pickAt(this.lastHoverPos.x, this.lastHoverPos.y, 34);
-      this.callbacks.onHover?.(hit && hit.type !== "wish" ? hit : null, this.lastHoverPos.x, this.lastHoverPos.y);
+      this.callbacks.onHover?.(null, 0, 0);
     }
   }
 

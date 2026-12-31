@@ -1,8 +1,8 @@
-import { SITE_CONFIG } from "./config.js?v=20261231v8";
-import { SkyEngine } from "./sky-engine.js?v=20261231v8";
-import { AmbientAudio } from "./audio.js?v=20261231v8";
-import { IntroSceneFX } from "./intro-scene.js?v=20261231v8";
-import { SkyOverlayFX } from "./mouse-trail.js?v=20261231v8";
+import { SITE_CONFIG } from "./config.js?v=20261231v9";
+import { SkyEngine } from "./sky-engine.js?v=20261231v9";
+import { AmbientAudio } from "./audio.js?v=20261231v9";
+import { IntroSceneFX } from "./intro-scene.js?v=20261231v9";
+import { SkyOverlayFX } from "./mouse-trail.js?v=20261231v9";
 
 // High-speed LRU Image Cache with priority hints and decoded image retention
 class MediaCache {
@@ -201,6 +201,8 @@ let activeYear = 0;
 let wishCount = 0;
 let toastTimer = null;
 let cardHoverGrace = null;
+let hoverIntentTimer = null;
+let pendingHoverKey = null;
 let wishIdx = 0;
 let daysSinceStart = 0;
 
@@ -313,13 +315,14 @@ function positionCardAtStar(el, sx, sy, drawTether = true) {
 }
 
 function updateCardAndReticle() {
-  if (!engine || !activeCard) {
+  if (!engine || (!activeCard && !pendingHoverKey)) {
     reticle.classList.remove("is-visible", "is-north");
     tetherSvg.classList.remove("is-visible");
     return;
   }
-  const isNorth = activeCard.type === "north";
-  const proj = isNorth ? engine.projectNorthStar() : engine.projectStar(activeCard.index);
+  const target = activeCard || pendingHoverKey;
+  const isNorth = target.type === "north";
+  const proj = isNorth ? engine.projectNorthStar() : engine.projectStar(target.index);
   if (!proj) {
     reticle.classList.remove("is-visible");
     tetherSvg.classList.remove("is-visible");
@@ -328,13 +331,20 @@ function updateCardAndReticle() {
   reticle.classList.toggle("is-north", isNorth);
   reticle.classList.add("is-visible");
   reticle.style.transform = `translate3d(${proj.x.toFixed(1)}px, ${proj.y.toFixed(1)}px, 0) scale(${isNorth ? 1.25 : 1})`;
-  positionCardAtStar(isNorth ? northCard : starCard, proj.x, proj.y, true);
+  if (activeCard) {
+    positionCardAtStar(isNorth ? northCard : starCard, proj.x, proj.y, true);
+  } else {
+    tetherSvg.classList.remove("is-visible");
+  }
 }
 
 function showStarCard(index, pinned = false) {
   const item = items[index];
   if (!item || !lightbox.hidden || !letterModal.hidden) return;
   clearTimeout(cardHoverGrace);
+  clearTimeout(hoverIntentTimer);
+  hoverIntentTimer = null;
+  pendingHoverKey = null;
   const changed = !activeCard || activeCard.type !== "star" || activeCard.index !== index;
   activeCard = { type: "star", index, pinned };
 
@@ -389,6 +399,9 @@ function showStarCard(index, pinned = false) {
 function showNorthCard(pinned = false) {
   if (!lightbox.hidden || !letterModal.hidden) return;
   clearTimeout(cardHoverGrace);
+  clearTimeout(hoverIntentTimer);
+  hoverIntentTimer = null;
+  pendingHoverKey = null;
   activeCard = { type: "north", index: -1, pinned };
   starCard.classList.remove("is-visible");
   starCard.setAttribute("aria-hidden", "true");
@@ -402,6 +415,9 @@ function showNorthCard(pinned = false) {
 
 function hideCard() {
   clearTimeout(cardHoverGrace);
+  clearTimeout(hoverIntentTimer);
+  hoverIntentTimer = null;
+  pendingHoverKey = null;
   activeCard = null;
   starCard.classList.remove("is-visible", "is-favorite");
   starCard.setAttribute("aria-hidden", "true");
@@ -416,12 +432,57 @@ function hideCard() {
 function handleHover(hit) {
   if (activeCard?.pinned) return;
   if (!hit) {
+    clearTimeout(hoverIntentTimer);
+    hoverIntentTimer = null;
+    pendingHoverKey = null;
     clearTimeout(cardHoverGrace);
-    cardHoverGrace = setTimeout(() => { if (!activeCard?.pinned) hideCard(); }, 110);
+    if (activeCard) {
+      cardHoverGrace = setTimeout(() => { if (!activeCard?.pinned) hideCard(); }, 75);
+    } else {
+      engine?.setHoverState(-1, false);
+      updateCardAndReticle();
+    }
     return;
   }
-  if (hit.type === "north") showNorthCard(false);
-  else showStarCard(hit.index, false);
+
+  clearTimeout(cardHoverGrace);
+  const key = hit.type === "north" ? "north" : `star:${hit.index}`;
+  const isAlreadyShowing =
+    activeCard &&
+    ((hit.type === "north" && activeCard.type === "north") ||
+      (hit.type === "star" && activeCard.type === "star" && activeCard.index === hit.index));
+  if (isAlreadyShowing) return;
+
+  // Immediate subtle reticle snap onto the star, while waiting 210ms of intentional rest
+  // before blooming the photo card (keeps the night sky clean while sweeping the cursor!).
+  const samePending =
+    pendingHoverKey &&
+    ((hit.type === "north" && pendingHoverKey.type === "north") ||
+      (hit.type === "star" && pendingHoverKey.type === "star" && pendingHoverKey.index === hit.index));
+  if (samePending) return;
+
+  // Close the previous hover card cleanly as the mouse moves to another star
+  if (activeCard) {
+    activeCard = null;
+    starCard.classList.remove("is-visible", "is-favorite");
+    starCard.setAttribute("aria-hidden", "true");
+    northCard.classList.remove("is-visible");
+    northCard.setAttribute("aria-hidden", "true");
+    tetherSvg.classList.remove("is-visible");
+  }
+
+  clearTimeout(hoverIntentTimer);
+  pendingHoverKey = { type: hit.type, index: hit.index, key };
+  engine?.setHoverState(hit.type === "star" ? hit.index : -1, hit.type === "north");
+  updateCardAndReticle();
+
+  hoverIntentTimer = setTimeout(() => {
+    hoverIntentTimer = null;
+    if (activeCard?.pinned || !pendingHoverKey || pendingHoverKey.key !== key) return;
+    pendingHoverKey = null;
+    if (hit.type === "north") showNorthCard(false);
+    else showStarCard(hit.index, false);
+  }, 210);
 }
 
 // ---------- Enlarged Lightbox ----------
