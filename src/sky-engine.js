@@ -1,4 +1,8 @@
-import { buildStarLayout } from "./stars-layout.js";
+import {
+  buildStarLayout,
+  MILKY_WAY_CORE_DIR,
+  MILKY_WAY_NORMAL,
+} from "./stars-layout.js";
 import { Canvas2DBackend } from "./canvas-fallback.js";
 
 // ---------- Minimal column-major mat4 math ----------
@@ -94,7 +98,7 @@ function createProgram(gl, vsSrc, fsSrc) {
 
 // ---------- GLSL Shaders (WebGL 1/2 compatible, lightweight for mobile GPUs) ----------
 
-// 1. Deep-space procedural nebula anchored to camera direction
+// 1. Realistic Milky Way Galaxy Band + Dark Dust Rift + Star-Cloud Haze
 const NEBULA_VS = `
   attribute vec2 aPos;
   varying vec2 vUv;
@@ -114,6 +118,8 @@ const NEBULA_FS = `
   uniform vec3 uCamRight;
   uniform vec3 uCamUp;
   uniform vec3 uCamFwd;
+  uniform vec3 uMwNormal;
+  uniform vec3 uMwCore;
 
   float hash21(vec2 p) {
     p = fract(p * vec2(123.34, 456.21));
@@ -135,7 +141,7 @@ const NEBULA_FS = `
   float fbm2(vec2 p) {
     float v = 0.0;
     float a = 0.5;
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < 4; i++) {
       v += a * noise2(p);
       p = p * 2.04 + vec2(3.1, 7.4);
       a *= 0.5;
@@ -150,37 +156,59 @@ const NEBULA_FS = `
       uCamUp * (vUv.y * uTanHalfFov)
     );
 
-    vec2 skyUv = vec2(atan(dir.z, dir.x) * 1.15, asin(clamp(dir.y, -1.0, 1.0)) * 2.1);
-    float slow = uTime * 0.012;
-    float n1 = fbm2(skyUv * 1.55 + vec2(slow, -slow * 0.4));
-    float n2 = fbm2(skyUv * 2.8 - vec2(slow * 0.6, slow * 0.8));
+    // Galactic latitude relative to shared Milky Way normal
+    float galLat = dot(dir, uMwNormal);
+    float coreDot = max(0.0, dot(dir, uMwCore));
 
-    // Tilted Milky Way diagonal river across the full sky
-    vec3 bandAxis = normalize(vec3(-0.42, 0.88, 0.22));
-    float band = exp(-abs(dot(dir, bandAxis)) * 3.6);
+    // Spherical sky coordinates for seamless organic cloud structure
+    vec2 skyUv = vec2(atan(dir.z, dir.x) * 1.65, asin(clamp(galLat, -1.0, 1.0)) * 2.8);
+    float slow = uTime * 0.006;
+    float cloudA = fbm2(skyUv * 1.7 + vec2(slow, 0.0));
+    float cloudB = fbm2(skyUv * 3.6 - vec2(slow * 0.5, 1.8));
+    float riftNoise = fbm2(skyUv * vec2(2.6, 5.2) + vec2(4.2, -1.3));
 
-    vec3 deep = vec3(0.015, 0.02, 0.052);
-    vec3 indigo = vec3(0.068, 0.094, 0.23);
-    vec3 plum = vec3(0.175, 0.076, 0.195);
-    vec3 rose = vec3(0.30, 0.115, 0.19);
+    float bandWide = exp(-galLat * galLat * 14.0);
+    float bandTight = exp(-galLat * galLat * 46.0);
+    float coreBulge = pow(coreDot, 2.6) * exp(-galLat * galLat * 11.0);
+
+    // Dark dust lane carving naturally down the Milky Way equator (Great Rift)
+    float riftCenter = (riftNoise - 0.5) * 0.14;
+    float riftMask = exp(-pow((galLat - riftCenter) * 14.5, 2.0)) * smoothstep(0.36, 0.78, cloudB);
+    float dustCarve = 1.0 - 0.56 * riftMask * smoothstep(0.18, 0.9, bandWide + coreBulge);
+
+    vec3 deep = vec3(0.010, 0.015, 0.042);
+    vec3 sapphire = vec3(0.055, 0.088, 0.215);
+    vec3 violet = vec3(0.145, 0.082, 0.195);
+    vec3 warmCore = vec3(0.32, 0.20, 0.17);
+    vec3 goldBulge = vec3(0.42, 0.27, 0.20);
+    vec3 roseHint = vec3(0.24, 0.09, 0.16);
 
     vec3 col = deep;
-    col += indigo * smoothstep(0.24, 0.82, n1) * (0.55 + band * 0.68);
-    col += plum * smoothstep(0.36, 0.90, n2) * (0.38 + band * 0.55);
-    col += rose * smoothstep(0.54, 0.96, n1 * 0.56 + n2 * 0.6) * band * 0.44;
+    // Outer soft Milky Way veil
+    col += sapphire * smoothstep(0.22, 0.85, cloudA) * bandWide * 0.68;
+    col += violet * smoothstep(0.34, 0.92, cloudB) * bandWide * 0.44;
+    // Bright dense star-cloud spine
+    col += mix(sapphire * 1.4, warmCore, smoothstep(0.15, 0.85, coreDot)) * bandTight * smoothstep(0.28, 0.88, cloudA * 0.6 + cloudB * 0.5) * 0.52;
+    // Luminous galactic core bulge
+    col += goldBulge * coreBulge * (0.48 + 0.42 * cloudA);
+    col += roseHint * smoothstep(0.48, 0.95, cloudA * cloudB * 1.8) * bandWide * 0.36;
 
-    // Gentle rose-champagne core radiance blooming as you reach the Heart of the galaxy
+    // Carve realistic dark dust lanes through the Milky Way
+    col *= dustCarve;
+
+    // Subtle rose-champagne radiance blooming ONLY as you reach the Heart of the galaxy
     float centerGlow = exp(-dot(vUv * vec2(uAspect, 1.0), vUv * vec2(uAspect, 1.0)) * 0.82);
-    col += vec3(0.12, 0.048, 0.088) * centerGlow * (0.28 + uHeartReveal * 0.88);
+    col += vec3(0.13, 0.052, 0.092) * centerGlow * (0.14 + uHeartReveal * 0.96);
 
-    float vig = 1.0 - smoothstep(0.6, 1.72, length(vUv));
+    // Subtle deep-space vignette & anti-banding dither
+    float vig = 1.0 - smoothstep(0.65, 1.78, length(vUv));
     col *= 0.82 + 0.18 * vig;
     float dither = (hash21(gl_FragCoord.xy) - 0.5) * 0.004;
     gl_FragColor = vec4(max(col + dither, 0.0), 1.0);
   }
 `;
 
-// 2. Distant background dust stars
+// 2. Distant background dust stars + Milky Way + star clusters
 const BG_STAR_VS = `
   attribute vec3 aPos;
   attribute vec3 aColor;
@@ -194,10 +222,10 @@ const BG_STAR_VS = `
 
   void main() {
     gl_Position = uVP * vec4(aPos, 1.0);
-    float tw = 0.65 + 0.35 * sin(uTime * (0.7 + aPhase * 0.14) + aPhase * 6.2831);
-    gl_PointSize = clamp(aSize * 2.6 * uDpr, 1.0, 9.0);
+    float tw = 0.64 + 0.36 * sin(uTime * (0.65 + mod(aPhase, 1.4)) + aPhase * 6.2831);
+    gl_PointSize = clamp(aSize * 2.7 * uDpr, 1.0, 10.0);
     vColor = aColor;
-    vAlpha = (0.34 + 0.48 * aSize) * tw;
+    vAlpha = clamp((0.32 + 0.54 * aSize) * tw, 0.0, 1.0);
   }
 `;
 
@@ -210,13 +238,46 @@ const BG_STAR_FS = `
     float d = length(uv);
     if (d > 0.5) discard;
     float glow = exp(-d * d * 24.0);
-    float core = exp(-d * d * 95.0);
-    vec3 c = vColor * glow + vec3(1.0) * core * 0.55;
-    gl_FragColor = vec4(c, (glow * 0.72 + core * 0.45) * vAlpha);
+    float core = exp(-d * d * 105.0);
+    vec3 c = vColor * glow + vec3(1.0) * core * 0.58;
+    gl_FragColor = vec4(c, (glow * 0.7 + core * 0.48) * vAlpha);
   }
 `;
 
-// 3. Interactive memory stars (all 1,405 photos in one draw call!)
+// 2b. Foreground slow-drifting dust motes for dreamy 3D parallax
+const DUST_VS = `
+  attribute vec3 aPos;
+  attribute float aPhase;
+  uniform mat4 uVP;
+  uniform float uTime;
+  uniform float uDpr;
+  varying float vAlpha;
+  void main() {
+    vec3 drift = vec3(
+      sin(uTime * 0.14 + aPhase * 6.28) * 1.4,
+      cos(uTime * 0.11 + aPhase * 4.13) * 1.2,
+      sin(uTime * 0.09 + aPhase * 2.71) * 1.4
+    );
+    vec4 clip = uVP * vec4(aPos + drift, 1.0);
+    gl_Position = clip;
+    float dist = max(clip.w, 10.0);
+    gl_PointSize = clamp((38.0 / dist) * uDpr, 1.5, 5.5 * uDpr);
+    vAlpha = 0.08 + 0.1 * sin(uTime * 0.8 + aPhase * 6.28);
+  }
+`;
+
+const DUST_FS = `
+  precision mediump float;
+  varying float vAlpha;
+  void main() {
+    vec2 uv = gl_PointCoord - 0.5;
+    float d = length(uv);
+    if (d > 0.5) discard;
+    gl_FragColor = vec4(vec3(0.95, 0.9, 1.0), exp(-d * d * 16.0) * vAlpha);
+  }
+`;
+
+// 3. Interactive memory stars (all 1,405 photos in ONE draw call!)
 const STAR_VS = `
   precision highp float;
   attribute vec3 aPos;
@@ -234,7 +295,7 @@ const STAR_VS = `
   uniform float uHoverIdx;
   uniform float uSelectIdx;
   uniform float uHeartReveal;
-  uniform float uActiveYear; // 0 = All
+  uniform float uActiveYear;
 
   varying vec3 vColor;
   varying float vAlpha;
@@ -254,11 +315,8 @@ const STAR_VS = `
     float twSpeed = 1.1 + mod(aPhase * 1.9, 1.5);
     float tw = 0.76 + 0.24 * sin(uTime * twSpeed + aPhase * 3.14159);
 
-    // Subtle heartbeat glow on inner heart stars once revealed
     float beat = aGroup * uHeartReveal * (0.08 * pow(0.5 + 0.5 * sin(uTime * 1.2 - length(aPos.xy) * 0.14), 3.0));
 
-    // Keep the heart understated from far out so the full sky looks open & natural;
-    // bloom the heart into crisp individual stars as you zoom deep into the core!
     float groupScale = mix(1.0 - uHeartReveal * 0.24, 0.52 + uHeartReveal * 0.42, aGroup);
     float scaleFactor = (uHeight / dist) * 0.44;
     float basePt = aSize * groupScale * scaleFactor * (0.86 + 0.28 * uDpr * 0.5);
@@ -301,9 +359,9 @@ const STAR_FS = `
   }
 `;
 
-// 4. Crisp camera-facing Billboard Quad for the Golden North Star (unlimited razor-sharp size!)
+// 4. Crisp camera-facing Billboard Quad for Polaris North Star
 const NORTH_VS = `
-  attribute vec2 aCorner; // [-1..1]
+  attribute vec2 aCorner;
   uniform mat4 uVP;
   uniform vec3 uCenter;
   uniform vec3 uRight;
@@ -327,20 +385,14 @@ const NORTH_FS = `
     float d = length(p);
     if (d > 1.0) discard;
 
-    // Tiny luminous ivory-gold pinpoint core
     float core = exp(-d * d * 190.0);
-    // Warm champagne corona
     float inner = exp(-d * d * 28.0);
     float halo = exp(-d * 4.8) * (0.28 + uPulse * 0.16);
-
-    // Delicate whisper halo ring
     float ring = exp(-pow((d - 0.30) * 28.0, 2.0)) * (0.14 + uPulse * 0.18);
 
-    // Ultra-fine Polaris 4-point diffraction spikes (vertical gracefully taller)
     float sVert = exp(-abs(p.x) * (58.0 - 24.0 * abs(p.y))) * pow(max(0.0, 1.0 - abs(p.y) / 0.96), 1.6);
     float sHorz = exp(-abs(p.y) * (62.0 - 24.0 * abs(p.x))) * pow(max(0.0, 1.0 - abs(p.x) / 0.78), 1.7);
 
-    // Delicate diagonal secondary rays gently breathing
     float ang = sin(uTime * 0.35) * 0.03;
     float ca = cos(ang), sa = sin(ang);
     vec2 rp = vec2(p.x * ca - p.y * sa, p.x * sa + p.y * ca);
@@ -358,7 +410,7 @@ const NORTH_FS = `
   }
 `;
 
-// 5. Simple lines (Heart whisper constellation + Shooting stars)
+// 5. Simple vertex-alpha lines (Heart whisper curve + Meteor shower trails)
 const LINE_VS = `
   attribute vec3 aPos;
   attribute float aAlpha;
@@ -380,6 +432,31 @@ const LINE_FS = `
   }
 `;
 
+// 6. Glowing ionized meteor head sparkle
+const HEAD_VS = `
+  attribute vec3 aPos;
+  uniform mat4 uVP;
+  uniform float uSize;
+  void main() {
+    gl_Position = uVP * vec4(aPos, 1.0);
+    gl_PointSize = uSize;
+  }
+`;
+
+const HEAD_FS = `
+  precision mediump float;
+  uniform vec3 uColor;
+  uniform float uAlpha;
+  void main() {
+    vec2 uv = gl_PointCoord - 0.5;
+    float d = length(uv);
+    if (d > 0.5) discard;
+    float core = exp(-d * d * 80.0);
+    float glow = exp(-d * d * 18.0);
+    gl_FragColor = vec4(mix(uColor, vec3(1.0, 0.99, 0.96), core), (glow * 0.65 + core) * uAlpha);
+  }
+`;
+
 export class SkyEngine {
   constructor(canvas, items, callbacks = {}) {
     this.canvas = canvas;
@@ -392,17 +469,17 @@ export class SkyEngine {
     this.height = window.innerHeight;
     this.dpr = Math.min(window.devicePixelRatio || 1, 2);
 
-    // Full-sky wide default vs deep Heart core
     this.introMode = true;
     this.defaultRadius = this._computeDefaultRadius();
     this.heartRadius = this._computeHeartRadius();
     this.minRadius = 7.5;
     this.maxRadius = 185.0;
 
+    // Start far back and tilted slightly upward so entering zooms straight into the sky!
     this.cam = {
-      theta: 0.16,
-      phi: 1.5,
-      radius: this.defaultRadius * 1.08,
+      theta: 0.14,
+      phi: 1.56,
+      radius: this.defaultRadius * 1.38,
       tx: 0, ty: 1.2, tz: 0,
     };
     this.goal = {
@@ -418,20 +495,17 @@ export class SkyEngine {
     this.mouseParallaxX = 0;
     this.mouseParallaxY = 0;
 
-    // Hover / selection / filter
     this.hoverIdx = -1;
     this.selectIdx = -1;
     this.northHovered = false;
     this.northSelected = false;
-    this.activeYear = 0; // 0 = All
+    this.activeYear = 0;
 
-    // Projection cache
     this.projMat = new Float32Array(16);
     this.viewMat = new Float32Array(16);
     this.vpMat = new Float32Array(16);
     this.basis = { rx: 1, ry: 0, rz: 0, ux: 0, uy: 1, uz: 0, fx: 0, fy: 0, fz: -1 };
 
-    // Interaction state
     this.pointers = new Map();
     this.isDragging = false;
     this.dragMoved = 0;
@@ -442,11 +516,14 @@ export class SkyEngine {
     this.lastHoverPos = null;
     this.touchDevice = false;
 
-    // Shooting stars
+    // Realistic Meteor Shower State
     this.shooters = [];
-    this.nextShootAt = 2.4;
-    this.shootVerts = new Float32Array(2 * 3);
-    this.shootAlphas = new Float32Array([0.0, 0.9]);
+    this.pendingBursts = []; // queued { spawnAt, radiantDir }
+    this.nextSoloMeteor = 2.0;
+    this.nextShowerAt = 9.5;
+    this.shootVerts = new Float32Array(3 * 3); // tail -> mid -> head
+    this.shootAlphas = new Float32Array([0.0, 0.34, 0.96]);
+    this.headVert = new Float32Array(3);
 
     this.rafId = 0;
     this.fallbackTimer = 0;
@@ -455,7 +532,6 @@ export class SkyEngine {
     this.elapsed = 0;
     this.lastDepthReported = -1;
 
-    // Choose WebGL when available & healthy, otherwise seamless Canvas 2D fallback
     this.mode = "none";
     this.gl = null;
     this.c2d = null;
@@ -465,8 +541,6 @@ export class SkyEngine {
     this._loop = this._loop.bind(this);
     this._stepFrame(performance.now(), false);
     this.rafId = requestAnimationFrame(this._loop);
-    // Safety net for WebViews where VSYNC/rAF is temporarily throttled:
-    // yields immediately whenever native requestAnimationFrame ticks.
     this.fallbackTimer = setInterval(() => {
       if (performance.now() - this.lastRafAt > 180) {
         this._stepFrame(performance.now(), false);
@@ -510,8 +584,6 @@ export class SkyEngine {
       this.canvas = fresh;
       this._rebindCanvasEvents();
     }
-    // Probe once whether the default GPU 2D backing store paints pixels cleanly;
-    // if a WebView GPU compositor is black-screening, fall back to software-backed 2D.
     let useSoftware = false;
     try {
       const probe = document.createElement("canvas");
@@ -520,8 +592,7 @@ export class SkyEngine {
       const pctx = probe.getContext("2d");
       pctx.fillStyle = "#123456";
       pctx.fillRect(0, 0, 128, 128);
-      const px = pctx.getImageData(64, 64, 1, 1).data;
-      if (px[3] === 0) useSoftware = true;
+      if (pctx.getImageData(64, 64, 1, 1).data[3] === 0) useSoftware = true;
     } catch {
       useSoftware = false;
     }
@@ -534,9 +605,11 @@ export class SkyEngine {
     const gl = this.gl;
     this.progNebula = createProgram(gl, NEBULA_VS, NEBULA_FS);
     this.progBg = createProgram(gl, BG_STAR_VS, BG_STAR_FS);
+    this.progDust = createProgram(gl, DUST_VS, DUST_FS);
     this.progStars = createProgram(gl, STAR_VS, STAR_FS);
     this.progNorth = createProgram(gl, NORTH_VS, NORTH_FS);
     this.progLine = createProgram(gl, LINE_VS, LINE_FS);
+    this.progHead = createProgram(gl, HEAD_VS, HEAD_FS);
 
     this.uNeb = {
       aPos: gl.getAttribLocation(this.progNebula, "aPos"),
@@ -547,6 +620,8 @@ export class SkyEngine {
       uCamRight: gl.getUniformLocation(this.progNebula, "uCamRight"),
       uCamUp: gl.getUniformLocation(this.progNebula, "uCamUp"),
       uCamFwd: gl.getUniformLocation(this.progNebula, "uCamFwd"),
+      uMwNormal: gl.getUniformLocation(this.progNebula, "uMwNormal"),
+      uMwCore: gl.getUniformLocation(this.progNebula, "uMwCore"),
     };
 
     this.uBg = {
@@ -557,6 +632,14 @@ export class SkyEngine {
       uVP: gl.getUniformLocation(this.progBg, "uVP"),
       uTime: gl.getUniformLocation(this.progBg, "uTime"),
       uDpr: gl.getUniformLocation(this.progBg, "uDpr"),
+    };
+
+    this.uDust = {
+      aPos: gl.getAttribLocation(this.progDust, "aPos"),
+      aPhase: gl.getAttribLocation(this.progDust, "aPhase"),
+      uVP: gl.getUniformLocation(this.progDust, "uVP"),
+      uTime: gl.getUniformLocation(this.progDust, "uTime"),
+      uDpr: gl.getUniformLocation(this.progDust, "uDpr"),
     };
 
     this.uStar = {
@@ -596,6 +679,14 @@ export class SkyEngine {
       uOpacity: gl.getUniformLocation(this.progLine, "uOpacity"),
     };
 
+    this.uHead = {
+      aPos: gl.getAttribLocation(this.progHead, "aPos"),
+      uVP: gl.getUniformLocation(this.progHead, "uVP"),
+      uSize: gl.getUniformLocation(this.progHead, "uSize"),
+      uColor: gl.getUniformLocation(this.progHead, "uColor"),
+      uAlpha: gl.getUniformLocation(this.progHead, "uAlpha"),
+    };
+
     const L = this.layout;
     this.bufQuad = this._makeBuffer(new Float32Array([-1, -1, 3, -1, -1, 3]));
     this.bufNorthQuad = this._makeBuffer(new Float32Array([-1, -1, 1, -1, -1, 1, 1, -1, 1, 1, -1, 1]));
@@ -604,6 +695,9 @@ export class SkyEngine {
     this.bufBgCol = this._makeBuffer(L.bgColors);
     this.bufBgSize = this._makeBuffer(L.bgSizes);
     this.bufBgPhase = this._makeBuffer(L.bgPhases);
+
+    this.bufDustPos = this._makeBuffer(L.dustPositions);
+    this.bufDustPhase = this._makeBuffer(L.dustPhases);
 
     const indices = new Float32Array(this.count);
     for (let i = 0; i < this.count; i++) indices[i] = i;
@@ -626,6 +720,10 @@ export class SkyEngine {
     this.bufShootAlpha = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, this.bufShootAlpha);
     gl.bufferData(gl.ARRAY_BUFFER, this.shootAlphas, gl.DYNAMIC_DRAW);
+
+    this.bufHead = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.bufHead);
+    gl.bufferData(gl.ARRAY_BUFFER, this.headVert, gl.DYNAMIC_DRAW);
 
     gl.disable(gl.DEPTH_TEST);
     gl.enable(gl.BLEND);
@@ -675,15 +773,25 @@ export class SkyEngine {
     }
   }
 
+  /**
+   * Smoothly sweeps upward & zooms forward from deep space into the live Milky Way sky.
+   */
   enterSky() {
     this.introMode = false;
     this.autoRotate = false;
+    // Start slightly wider & tilted upward so entering feels like floating up into space
+    this.cam.radius = this.defaultRadius * 1.44;
+    this.cam.phi = 1.72;
+    this.cam.theta = 0.08;
     this.goal.theta = 0.0;
     this.goal.phi = 1.49;
     this.goal.radius = this.defaultRadius;
     this.goal.tx = 0;
     this.goal.ty = 1.2;
     this.goal.tz = 0;
+    // Launch a welcoming meteor streak shortly after arriving!
+    this.nextSoloMeteor = this.elapsed + 0.9;
+    this.nextShowerAt = this.elapsed + 6.5;
   }
 
   resetView() {
@@ -796,9 +904,6 @@ export class SkyEngine {
     return this.projectPoint(ns.x, ns.y, ns.z);
   }
 
-  /**
-   * Returns screen-visible stars sorted nearest center first (for fast idle thumbnail pre-warming).
-   */
   getVisiblePriorityIndices(limit = 48) {
     const pos = this.layout.positions;
     const yrs = this.layout.years;
@@ -822,9 +927,6 @@ export class SkyEngine {
     return out.slice(0, limit).map((x) => x.i);
   }
 
-  /**
-   * Generous magnetic picking respecting year filter.
-   */
   pickAt(sx, sy, maxDistPx = 36) {
     const nsProj = this.projectNorthStar();
     let bestScore = Infinity;
@@ -888,6 +990,64 @@ export class SkyEngine {
     return best.map((x) => x.i);
   }
 
+  // ---------- Realistic Meteor Shower Spawner ----------
+  _spawnMeteor(options = {}) {
+    const { radiantAngle = null, dirSign = null, bolide = false } = options;
+    const sign = dirSign !== null ? dirSign : (Math.random() < 0.55 ? 1 : -1);
+    const angle = radiantAngle !== null
+      ? radiantAngle + (Math.random() - 0.5) * 0.14
+      : -0.34 - Math.random() * 0.36;
+
+    // Anchor meteor streaks in camera-relative distant celestial shell so they appear
+    // in view from EVERY orbit angle!
+    const dist = 125 + Math.random() * 95;
+    const lateral = (Math.random() - 0.5) * 165;
+    const vertical = 14 + Math.random() * 68;
+    const x = this.cam.tx + this.basis.fx * dist + this.basis.rx * lateral + this.basis.ux * vertical;
+    const y = this.cam.ty + this.basis.fy * dist + this.basis.ry * lateral + this.basis.uy * vertical;
+    const z = this.cam.tz + this.basis.fz * dist + this.basis.rz * lateral + this.basis.uz * vertical;
+
+    const speed = bolide ? 102 + Math.random() * 34 : 76 + Math.random() * 48;
+    const ux = this.basis.rx * Math.cos(angle) * sign + this.basis.ux * Math.sin(angle);
+    const uy = this.basis.ry * Math.cos(angle) * sign + this.basis.uy * Math.sin(angle);
+    const uz = this.basis.rz * Math.cos(angle) * sign + this.basis.uz * Math.sin(angle);
+
+    // Realistic meteor emission hues: ivory-white, faint aqua-blue (magnesium), warm gold (sodium)
+    const hueRoll = Math.random();
+    const color = bolide
+      ? (hueRoll < 0.5 ? [0.84, 0.96, 1.0] : [1.0, 0.9, 0.7])
+      : (hueRoll < 0.65 ? [1.0, 0.97, 0.92] : hueRoll < 0.85 ? [0.82, 0.92, 1.0] : [1.0, 0.88, 0.72]);
+
+    this.shooters.push({
+      x, y, z,
+      vx: ux * speed,
+      vy: uy * speed,
+      vz: uz * speed,
+      age: 0,
+      life: bolide ? 0.98 + Math.random() * 0.4 : 0.6 + Math.random() * 0.46,
+      tail: bolide ? 28 + Math.random() * 14 : 15 + Math.random() * 12,
+      bright: bolide ? 1.0 : 0.58 + Math.random() * 0.3,
+      color,
+      bolide,
+    });
+  }
+
+  _queueMeteorShower() {
+    const count = 3 + Math.floor(Math.random() * 4); // 3 to 6 meteors per burst
+    const radiantAngle = -0.32 - Math.random() * 0.32;
+    const dirSign = Math.random() < 0.55 ? 1 : -1;
+    let offset = 0;
+    for (let i = 0; i < count; i++) {
+      this.pendingBursts.push({
+        spawnAt: this.elapsed + offset,
+        radiantAngle,
+        dirSign,
+        bolide: i === Math.floor(count / 2) && Math.random() < 0.65,
+      });
+      offset += 0.24 + Math.random() * 0.65;
+    }
+  }
+
   // ---------- Input Events ----------
   _bindEvents() {
     this._onResize = () => this.resize();
@@ -936,7 +1096,6 @@ export class SkyEngine {
           this.goal.phi = clamp(this.goal.phi - dy * sens, 0.22, Math.PI - 0.22);
           this.velTheta = -dx * sens * 0.52;
           this.velPhi = -dy * sens * 0.52;
-
           if (this.dragMoved > 6) {
             this.callbacks.onHover?.(null, e.clientX, e.clientY);
           }
@@ -1009,7 +1168,6 @@ export class SkyEngine {
       this.autoRotate = false;
       const factor = Math.exp(e.deltaY * 0.00125);
       this.goal.radius = clamp(this.goal.radius * factor, this.minRadius, this.maxRadius);
-      // Gently pull focus back toward the Heart of the galaxy as you zoom deep in
       if (e.deltaY < 0 && this.goal.radius < 78) {
         const pull = 0.08;
         this.goal.tx += (0 - this.goal.tx) * pull;
@@ -1047,23 +1205,6 @@ export class SkyEngine {
     c.removeEventListener("wheel", this._onWheel);
   }
 
-  _spawnShooter() {
-    const angle = -0.32 - Math.random() * 0.42;
-    const x = (Math.random() - 0.5) * 145;
-    const y = 36 + Math.random() * 44;
-    const z = -28 - Math.random() * 90;
-    const speed = 72 + Math.random() * 48;
-    this.shooters.push({
-      x, y, z,
-      vx: Math.cos(angle) * speed * (Math.random() < 0.5 ? 1 : -1),
-      vy: Math.sin(angle) * speed * 0.85,
-      vz: (Math.random() - 0.5) * 16,
-      age: 0,
-      life: 0.72 + Math.random() * 0.48,
-      tail: 14 + Math.random() * 12,
-    });
-  }
-
   _loop(now) {
     this.lastRafAt = now;
     this._stepFrame(now, true);
@@ -1097,7 +1238,6 @@ export class SkyEngine {
     this.cam.ty += (this.goal.ty - this.cam.ty) * damp;
     this.cam.tz += (this.goal.tz - this.cam.tz) * damp;
 
-    // Gentle drift parallax
     const pAmp = this.introMode ? 0.032 : 0.018;
     const effTheta = this.cam.theta + this.mouseParallaxX * pAmp;
     const effPhi = clamp(this.cam.phi + this.mouseParallaxY * pAmp * 0.65, 0.18, Math.PI - 0.18);
@@ -1109,19 +1249,31 @@ export class SkyEngine {
 
     const fov = 50 * (Math.PI / 180);
     const aspect = this.width / Math.max(1, this.height);
-    mat4Perspective(this.projMat, fov, aspect, 0.5, 920);
+    mat4Perspective(this.projMat, fov, aspect, 0.5, 960);
     mat4LookAt(this.viewMat, ex, ey, ez, this.cam.tx, this.cam.ty, this.cam.tz, this.basis);
     mat4Multiply(this.vpMat, this.projMat, this.viewMat);
 
-    // Heart blooms magically when zooming deep into the center of the sky!
     const distFromOrigin = Math.hypot(ex, ey, ez);
     const heartReveal = 1.0 - smoothstep(this.heartRadius * 1.12, 62.0, distFromOrigin);
 
-    // Update shooting stars
-    if (this.elapsed >= this.nextShootAt) {
-      this._spawnShooter();
-      this.nextShootAt = this.elapsed + 4.2 + Math.random() * 4.8;
+    // Update continuous realistic meteor shower system
+    if (!this.introMode) {
+      if (this.elapsed >= this.nextSoloMeteor) {
+        this._spawnMeteor({ bolide: Math.random() < 0.24 });
+        this.nextSoloMeteor = this.elapsed + 2.4 + Math.random() * 3.0;
+      }
+      if (this.elapsed >= this.nextShowerAt) {
+        this._queueMeteorShower();
+        this.nextShowerAt = this.elapsed + 12.0 + Math.random() * 10.0;
+      }
+      for (let i = this.pendingBursts.length - 1; i >= 0; i--) {
+        if (this.elapsed >= this.pendingBursts[i].spawnAt) {
+          const b = this.pendingBursts.splice(i, 1)[0];
+          this._spawnMeteor(b);
+        }
+      }
     }
+
     for (let i = this.shooters.length - 1; i >= 0; i--) {
       const s = this.shooters[i];
       s.age += dt;
@@ -1135,7 +1287,7 @@ export class SkyEngine {
     }
 
     if (this.mode === "webgl" && this.gl) {
-      this._renderWebGL(fov, aspect, heartReveal, distFromOrigin);
+      this._renderWebGL(fov, aspect, heartReveal);
     } else if (this.c2d) {
       this.c2d.render({
         time: this.elapsed,
@@ -1178,7 +1330,7 @@ export class SkyEngine {
     }
     const t = this.elapsed;
 
-    // 1. Deep-space procedural nebula
+    // 1. Realistic Milky Way band + dark dust lane + core bulge
     gl.disable(gl.BLEND);
     gl.useProgram(this.progNebula);
     this._bindAttrib(this.bufQuad, this.uNeb.aPos, 2);
@@ -1189,12 +1341,14 @@ export class SkyEngine {
     gl.uniform3f(this.uNeb.uCamRight, this.basis.rx, this.basis.ry, this.basis.rz);
     gl.uniform3f(this.uNeb.uCamUp, this.basis.ux, this.basis.uy, this.basis.uz);
     gl.uniform3f(this.uNeb.uCamFwd, this.basis.fx, this.basis.fy, this.basis.fz);
+    gl.uniform3f(this.uNeb.uMwNormal, MILKY_WAY_NORMAL[0], MILKY_WAY_NORMAL[1], MILKY_WAY_NORMAL[2]);
+    gl.uniform3f(this.uNeb.uMwCore, MILKY_WAY_CORE_DIR[0], MILKY_WAY_CORE_DIR[1], MILKY_WAY_CORE_DIR[2]);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
 
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
 
-    // 2. Distant background Milky Way dust stars
+    // 2. Distant Milky Way + Open & Globular Star Clusters (4,500 stars!)
     gl.useProgram(this.progBg);
     this._bindAttrib(this.bufBgPos, this.uBg.aPos, 3);
     this._bindAttrib(this.bufBgCol, this.uBg.aColor, 3);
@@ -1205,14 +1359,23 @@ export class SkyEngine {
     gl.uniform1f(this.uBg.uDpr, this.dpr);
     gl.drawArrays(gl.POINTS, 0, this.layout.bgCount);
 
-    // 3. Whisper constellation lines inside the hidden Heart (fade in only when zoomed deep)
+    // 2b. Subtle foreground cosmic dust motes
+    gl.useProgram(this.progDust);
+    this._bindAttrib(this.bufDustPos, this.uDust.aPos, 3);
+    this._bindAttrib(this.bufDustPhase, this.uDust.aPhase, 1);
+    gl.uniformMatrix4fv(this.uDust.uVP, false, this.vpMat);
+    gl.uniform1f(this.uDust.uTime, t);
+    gl.uniform1f(this.uDust.uDpr, this.dpr);
+    gl.drawArrays(gl.POINTS, 0, this.layout.dustCount);
+
+    // 3. Whisper constellation lines inside the hidden Heart
     if (heartReveal > 0.03) {
       gl.useProgram(this.progLine);
       this._bindAttrib(this.bufHeartLines, this.uLine.aPos, 3);
       this._bindAttrib(this.bufHeartLineAlpha, this.uLine.aAlpha, 1);
       gl.uniformMatrix4fv(this.uLine.uVP, false, this.vpMat);
       gl.uniform3f(this.uLine.uColor, 1.0, 0.81, 0.72);
-      gl.uniform1f(this.uLine.uOpacity, heartReveal * 0.2);
+      gl.uniform1f(this.uLine.uOpacity, heartReveal * 0.22);
       gl.drawArrays(gl.LINES, 0, this.layout.heartLineCount);
     }
 
@@ -1235,14 +1398,13 @@ export class SkyEngine {
     gl.uniform1f(this.uStar.uActiveYear, this.activeYear);
     gl.drawArrays(gl.POINTS, 0, this.count);
 
-    // 5. Crisp camera-facing Billboard Quad for the Golden North Star
+    // 5. Crisp camera-facing Polaris North Star
     const ns = this.layout.northStar;
     const northProj = this.projectNorthStar();
     const nDist = northProj ? northProj.w : this.cam.radius;
     const northPulse = (this.northHovered || this.northSelected)
       ? 1.0
       : 0.35 + 0.3 * Math.sin(t * 2.0);
-    // Keep North Star an elegant, unmistakable beacon across both wide sky and zoomed heart
     const worldSize = clamp(nDist * 0.072, 1.45, 9.5) * (0.94 + northPulse * 0.14);
 
     gl.useProgram(this.progNorth);
@@ -1256,38 +1418,59 @@ export class SkyEngine {
     gl.uniform1f(this.uNorth.uPulse, northPulse);
     gl.drawArrays(gl.TRIANGLES, 0, 6);
 
-    // 6. Shooting stars
+    // 6. Realistic Meteor Shower Streaks + glowing ionized heads
     if (this.shooters.length > 0) {
-      gl.useProgram(this.progLine);
-      gl.uniformMatrix4fv(this.uLine.uVP, false, this.vpMat);
-      gl.uniform3f(this.uLine.uColor, 1.0, 0.96, 0.88);
-      gl.uniform1f(this.uLine.uOpacity, 1.0);
       for (let i = 0; i < this.shooters.length; i++) {
         const s = this.shooters[i];
         const sp = Math.hypot(s.vx, s.vy, s.vz) || 1;
         const prog = s.age / s.life;
         const fade = Math.sin(prog * Math.PI);
-        const tailLen = s.tail * (0.65 + 0.35 * fade);
+        const tailLen = s.tail * (0.55 + 0.45 * fade);
+        const nx = s.vx / sp, ny = s.vy / sp, nz = s.vz / sp;
 
-        this.shootVerts[0] = s.x - (s.vx / sp) * tailLen;
-        this.shootVerts[1] = s.y - (s.vy / sp) * tailLen;
-        this.shootVerts[2] = s.z - (s.vz / sp) * tailLen;
-        this.shootVerts[3] = s.x;
-        this.shootVerts[4] = s.y;
-        this.shootVerts[5] = s.z;
+        // 3-vertex fading tail strip (tail tip -> mid -> head)
+        this.shootVerts[0] = s.x - nx * tailLen;
+        this.shootVerts[1] = s.y - ny * tailLen;
+        this.shootVerts[2] = s.z - nz * tailLen;
+        this.shootVerts[3] = s.x - nx * (tailLen * 0.36);
+        this.shootVerts[4] = s.y - ny * (tailLen * 0.36);
+        this.shootVerts[5] = s.z - nz * (tailLen * 0.36);
+        this.shootVerts[6] = s.x;
+        this.shootVerts[7] = s.y;
+        this.shootVerts[8] = s.z;
 
+        this.shootAlphas[0] = 0.0;
+        this.shootAlphas[1] = fade * s.bright * 0.34;
+        this.shootAlphas[2] = fade * s.bright;
+
+        gl.useProgram(this.progLine);
+        gl.uniformMatrix4fv(this.uLine.uVP, false, this.vpMat);
+        gl.uniform3f(this.uLine.uColor, s.color[0], s.color[1], s.color[2]);
+        gl.uniform1f(this.uLine.uOpacity, 1.0);
         gl.bindBuffer(gl.ARRAY_BUFFER, this.bufShootPos);
         gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.shootVerts);
         gl.enableVertexAttribArray(this.uLine.aPos);
         gl.vertexAttribPointer(this.uLine.aPos, 3, gl.FLOAT, false, 0, 0);
-
-        this.shootAlphas[1] = fade * 0.88;
         gl.bindBuffer(gl.ARRAY_BUFFER, this.bufShootAlpha);
         gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.shootAlphas);
         gl.enableVertexAttribArray(this.uLine.aAlpha);
         gl.vertexAttribPointer(this.uLine.aAlpha, 1, gl.FLOAT, false, 0, 0);
+        gl.drawArrays(gl.LINE_STRIP, 0, 3);
 
-        gl.drawArrays(gl.LINES, 0, 2);
+        // Glowing meteor head sparkle
+        this.headVert[0] = s.x;
+        this.headVert[1] = s.y;
+        this.headVert[2] = s.z;
+        gl.useProgram(this.progHead);
+        gl.uniformMatrix4fv(this.uHead.uVP, false, this.vpMat);
+        gl.uniform1f(this.uHead.uSize, (s.bolide ? 15.0 : 8.5) * this.dpr);
+        gl.uniform3f(this.uHead.uColor, s.color[0], s.color[1], s.color[2]);
+        gl.uniform1f(this.uHead.uAlpha, fade * s.bright);
+        gl.bindBuffer(gl.ARRAY_BUFFER, this.bufHead);
+        gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.headVert);
+        gl.enableVertexAttribArray(this.uHead.aPos);
+        gl.vertexAttribPointer(this.uHead.aPos, 3, gl.FLOAT, false, 0, 0);
+        gl.drawArrays(gl.POINTS, 0, 1);
       }
     }
   }

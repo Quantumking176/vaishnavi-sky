@@ -7,8 +7,12 @@
 export const SITE_CONFIG = {
   herName: "Vaishnavi",
   title: "Vaishnavi's Sky",
-  introSubtitle: "A whole sky of moments, with a secret waiting at the heart.",
+  introSubtitle: "1,405 stars across the Milky Way — and a secret at the heart.",
   enterButtonLabel: "Enter the sky",
+
+  // Opening painted scene artwork (shown full-bleed on load before zooming into space)
+  introSceneUrl: "./assets/intro-scene.webp",
+  introSceneMobileUrl: "./assets/intro-scene-mobile.webp",
 
   // Data file containing all photo/video links & timestamps
   photosJsonUrl: "./data/photos.json",
@@ -42,7 +46,6 @@ export const SITE_CONFIG = {
   },
 
   // Google Photos dynamic sizing suffixes
-  // Smaller preview WebP loads super fast; full-res preloads immediately once card opens
   sizes: {
     preview: "=w360-rw",
     previewFallback: "=w360",

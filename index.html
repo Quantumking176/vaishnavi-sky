@@ -26,7 +26,7 @@
     <link rel="stylesheet" href="./styles.css" />
   </head>
   <body>
-    <!-- Fullscreen 3D Star Sky Canvas -->
+    <!-- Fullscreen 3D Milky Way Star Sky Canvas -->
     <canvas id="sky-canvas" aria-label="Interactive 3D sky of memories"></canvas>
 
     <!-- Delicate magnetic star reticle -->
@@ -40,7 +40,7 @@
       <line id="card-tether-line" x1="0" y1="0" x2="0" y2="0" />
     </svg>
 
-    <!-- Minimal Corner HUD -->
+    <!-- Minimal Corner HUD (clean: Heart, Reset, Music) -->
     <header id="hud-top" class="hud-top is-hidden">
       <div class="brand-lockup">
         <span class="brand-star" aria-hidden="true">✦</span>
@@ -52,22 +52,6 @@
 
       <div class="hud-actions">
         <button
-          id="btn-otd"
-          class="icon-btn icon-btn-otd"
-          type="button"
-          title="On this day memories"
-          aria-label="On this day memories"
-          hidden
-        >
-          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-            <rect x="3" y="4" width="18" height="17" rx="3" />
-            <path d="M8 2v4M16 2v4M3 10h18" />
-            <circle cx="12" cy="15.5" r="1.4" fill="currentColor" stroke="none" />
-          </svg>
-          <span id="otd-dot" class="otd-badge"></span>
-        </button>
-
-        <button
           id="btn-heart"
           class="icon-btn icon-btn-heart"
           type="button"
@@ -77,19 +61,6 @@
         >
           <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
             <path d="M12 20.5s-7-4.4-9.2-8.4C1.2 9.1 2.9 5.5 6.5 5.1c2-.2 3.8.8 5.5 2.7 1.7-1.9 3.5-2.9 5.5-2.7 3.6.4 5.3 4 3.7 7-2.2 4-9.2 8.4-9.2 8.4z" />
-          </svg>
-        </button>
-
-        <button
-          id="btn-surprise"
-          class="icon-btn"
-          type="button"
-          title="Surprise memory (S)"
-          aria-label="Jump to a random memory"
-        >
-          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M12 3l1.9 5.3L19 10.2l-5.1 1.9L12 17.5l-1.9-5.4L5 10.2l5.1-1.9L12 3z" />
-            <path d="M19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8L19 16z" opacity="0.7" />
           </svg>
         </button>
 
@@ -175,7 +146,7 @@
       </div>
     </aside>
 
-    <!-- North Star floating card (right beside the star on hover or tap) -->
+    <!-- North Star floating card -->
     <aside id="north-card" class="north-card" aria-hidden="true">
       <span class="north-card-star">✦</span>
       <div>
@@ -264,12 +235,35 @@
       </article>
     </div>
 
-    <!-- Opening veil over the live animated full sky -->
+    <!-- Full-bleed Moonlit Landscape Opening Scene -->
     <div id="intro-overlay" class="intro-overlay">
+      <div id="intro-stage" class="intro-stage">
+        <picture class="intro-picture">
+          <source id="intro-src-mobile" media="(max-aspect-ratio: 4/5)" srcset="./assets/intro-scene-mobile.webp" type="image/webp" />
+          <source srcset="./assets/intro-scene.webp" type="image/webp" />
+          <img
+            id="intro-art"
+            class="intro-art"
+            src="./assets/intro-scene.webp"
+            alt="Moonlit night sky over mountains with a couple sitting beside a glowing lantern"
+            decoding="async"
+          />
+        </picture>
+
+        <!-- Soft atmospheric glow breathing around the moon & warm lantern -->
+        <div class="intro-moon-glow" aria-hidden="true"></div>
+        <div class="intro-lantern-glow" aria-hidden="true"></div>
+        <div class="intro-sky-vignette" aria-hidden="true"></div>
+      </div>
+
+      <!-- Animated twinkling stars, drifting fireflies, shooting stars & zoom warp streaks -->
+      <canvas id="intro-fx" class="intro-fx" aria-hidden="true"></canvas>
+
+      <!-- Floating title & Enter the sky button tucked gracefully inside the starry sky -->
       <div class="intro-content">
         <div class="intro-emblem" aria-hidden="true">✦</div>
         <h1 id="intro-title" class="intro-title">Vaishnavi's Sky</h1>
-        <p id="intro-subtitle" class="intro-subtitle">A whole sky of moments, with a secret waiting at the heart.</p>
+        <p id="intro-subtitle" class="intro-subtitle">1,405 stars across the Milky Way — and a secret at the heart.</p>
         <button id="btn-enter" class="pill-btn" type="button">
           <span>Enter the sky</span>
         </button>

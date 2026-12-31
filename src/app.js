@@ -1,6 +1,7 @@
 import { SITE_CONFIG } from "./config.js";
 import { SkyEngine } from "./sky-engine.js";
 import { AmbientAudio } from "./audio.js";
+import { IntroSceneFX } from "./intro-scene.js";
 
 // High-speed LRU Image Cache with priority hints and decoded image retention
 class MediaCache {
@@ -23,13 +24,8 @@ class MediaCache {
     return val;
   }
 
-  getPreview(url) {
-    return this._touch(this.previews, url);
-  }
-
-  getFull(url) {
-    return this._touch(this.fulls, url);
-  }
+  getPreview(url) { return this._touch(this.previews, url); }
+  getFull(url) { return this._touch(this.fulls, url); }
 
   loadPreview(url, fallbackUrl, priority = "high") {
     const existing = this.getPreview(url);
@@ -47,9 +43,7 @@ class MediaCache {
     const img = new Image();
     img.referrerPolicy = "no-referrer";
     img.decoding = "async";
-    if ("fetchPriority" in img) {
-      img.fetchPriority = priority;
-    }
+    if ("fetchPriority" in img) img.fetchPriority = priority;
 
     const entry = { img, ready: false, failed: false, src: url };
     entry.promise = new Promise((resolve) => {
@@ -70,8 +64,7 @@ class MediaCache {
     });
 
     if (map.size >= limit) {
-      const oldest = map.keys().next().value;
-      map.delete(oldest);
+      map.delete(map.keys().next().value);
     }
     map.set(url, entry);
     return entry;
@@ -106,40 +99,14 @@ class MediaCache {
   }
 }
 
-const dateFormatter = new Intl.DateTimeFormat("en-IN", {
-  day: "numeric",
-  month: "short",
-  year: "numeric",
-});
+const dateFormatter = new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short", year: "numeric" });
+const fullDateFormatter = new Intl.DateTimeFormat("en-IN", { weekday: "short", day: "numeric", month: "long", year: "numeric" });
+const timeFormatter = new Intl.DateTimeFormat("en-IN", { hour: "numeric", minute: "2-digit", hour12: true });
 
-const fullDateFormatter = new Intl.DateTimeFormat("en-IN", {
-  weekday: "short",
-  day: "numeric",
-  month: "long",
-  year: "numeric",
-});
-
-const timeFormatter = new Intl.DateTimeFormat("en-IN", {
-  hour: "numeric",
-  minute: "2-digit",
-  hour12: true,
-});
-
-function formatShortDate(ms) {
-  return ms ? dateFormatter.format(new Date(ms)) : "Undated";
-}
-
-function formatFullDate(ms) {
-  return ms ? fullDateFormatter.format(new Date(ms)) : "Undated memory";
-}
-
-function formatTime(ms) {
-  return ms ? timeFormatter.format(new Date(ms)).toUpperCase() : "";
-}
-
-function clamp(v, min, max) {
-  return v < min ? min : v > max ? max : v;
-}
+const formatShortDate = (ms) => (ms ? dateFormatter.format(new Date(ms)) : "Undated");
+const formatFullDate = (ms) => (ms ? fullDateFormatter.format(new Date(ms)) : "Undated memory");
+const formatTime = (ms) => (ms ? timeFormatter.format(new Date(ms)).toUpperCase() : "");
+const clamp = (v, min, max) => (v < min ? min : v > max ? max : v);
 
 const isSmallScreen = () => window.innerWidth <= 768;
 const previewUrl = (item) => `${item.u}${SITE_CONFIG.sizes.preview}`;
@@ -179,10 +146,7 @@ const hudHint = $("hud-hint");
 const brandTitle = $("brand-title");
 const brandMeta = $("brand-meta");
 
-const btnOtd = $("btn-otd");
-const otdBadge = $("otd-dot");
 const btnHeart = $("btn-heart");
-const btnSurprise = $("btn-surprise");
 const btnReset = $("btn-reset");
 const btnAudio = $("btn-audio");
 
@@ -196,6 +160,7 @@ const depthBottomBtn = $("depth-bottom-btn");
 const yearFilterEl = $("year-filter");
 
 const introOverlay = $("intro-overlay");
+const introFxCanvas = $("intro-fx");
 const introTitle = $("intro-title");
 const introSubtitle = $("intro-subtitle");
 const btnEnter = $("btn-enter");
@@ -245,6 +210,7 @@ const toastEl = $("toast");
 // App state
 let items = [];
 let engine = null;
+let introFX = null;
 let audio = null;
 const cache = new MediaCache(320, 28);
 
@@ -252,16 +218,13 @@ let isCoarse = window.matchMedia("(pointer: coarse)").matches;
 let entered = false;
 let hintFaded = false;
 
-let activeCard = null; // { type: 'star'|'north', index, pinned: boolean }
+let activeCard = null;
 let lightboxIdx = -1;
 let lbToken = 0;
 let slideshowTimer = null;
 let activeYear = 0;
-let otdIndices = [];
-let otdCursor = 0;
 let toastTimer = null;
 let cardHoverGrace = null;
-let lastCardAnchor = { x: 0, y: 0 };
 
 function showToast(msg, ms = 3200) {
   toastEl.textContent = msg;
@@ -329,36 +292,15 @@ function buildYearPills() {
   }
 }
 
-function findOnThisDay() {
-  const now = new Date();
-  const m = now.getMonth();
-  const d = now.getDate();
-  otdIndices = [];
-  for (let i = 0; i < items.length; i++) {
-    if (!items[i].t) continue;
-    const dt = new Date(items[i].t);
-    if (dt.getMonth() === m && dt.getDate() === d) {
-      otdIndices.push(i);
-    }
-  }
-  if (otdIndices.length > 0) {
-    btnOtd.hidden = false;
-    btnOtd.title = `On this day (${otdIndices.length} ${otdIndices.length === 1 ? "memory" : "memories"})`;
-    otdBadge.title = `${otdIndices.length} memories on this day`;
-  }
-}
-
 function warmVisibleStars() {
   if (!engine) return;
   const idxs = engine.getVisiblePriorityIndices(42);
-  const pairs = idxs.map((i) => ({
-    url: previewUrl(items[i]),
-    fallback: previewFallbackUrl(items[i]),
-  }));
-  cache.enqueueWarm(pairs);
+  cache.enqueueWarm(
+    idxs.map((i) => ({ url: previewUrl(items[i]), fallback: previewFallbackUrl(items[i]) }))
+  );
 }
 
-// ---------- Floating On-Screen Star Card (Anchored right next to the star!) ----------
+// ---------- Floating On-Screen Star Card ----------
 function positionCardAtStar(el, sx, sy, drawTether = true) {
   const pad = 12;
   const topSafe = window.innerWidth <= 480 ? 58 : 70;
@@ -369,7 +311,6 @@ function positionCardAtStar(el, sx, sy, drawTether = true) {
   const cw = rect.width || 192;
   const ch = rect.height || 262;
 
-  // Prefer right side of the star; flip left if tight; center horizontally if portrait narrow
   let x = sx + gap;
   let y = sy - ch * 0.48;
 
@@ -377,13 +318,9 @@ function positionCardAtStar(el, sx, sy, drawTether = true) {
     if (sx - cw - gap >= pad) {
       x = sx - cw - gap;
     } else {
-      // Narrow phone screen where star is near center: place right above or below the star (still right on screen!)
       x = clamp(sx - cw * 0.5, pad, Math.max(pad, window.innerWidth - cw - pad));
-      if (sy - ch - gap >= topSafe) {
-        y = sy - ch - gap;
-      } else {
-        y = Math.min(window.innerHeight - ch - botSafe, sy + gap);
-      }
+      if (sy - ch - gap >= topSafe) y = sy - ch - gap;
+      else y = Math.min(window.innerHeight - ch - botSafe, sy + gap);
     }
   }
 
@@ -391,10 +328,8 @@ function positionCardAtStar(el, sx, sy, drawTether = true) {
   y = clamp(y, topSafe, Math.max(topSafe, window.innerHeight - ch - botSafe));
 
   el.style.transform = `translate3d(${Math.round(x)}px, ${Math.round(y)}px, 0) scale(1)`;
-  lastCardAnchor = { x: sx, y: sy };
 
   if (drawTether) {
-    // Draw subtle dotted hairline from star center to nearest point on the card edge
     const cx = clamp(sx, x, x + cw);
     const cy = clamp(sy, y, y + ch);
     tetherLine.setAttribute("x1", sx.toFixed(1));
@@ -423,10 +358,7 @@ function updateCardAndReticle() {
   reticle.classList.toggle("is-north", isNorth);
   reticle.classList.add("is-visible");
   reticle.style.transform = `translate3d(${proj.x.toFixed(1)}px, ${proj.y.toFixed(1)}px, 0) scale(${isNorth ? 1.25 : 1})`;
-
-  // Keep card smoothly glued near its star while camera flies/orbits!
-  const el = isNorth ? northCard : starCard;
-  positionCardAtStar(el, proj.x, proj.y, true);
+  positionCardAtStar(isNorth ? northCard : starCard, proj.x, proj.y, true);
 }
 
 function showStarCard(index, pinned = false) {
@@ -467,7 +399,7 @@ function showStarCard(index, pinned = false) {
       starCardImg.onload = () => {
         if (activeCard?.type === "star" && activeCard.index === index) {
           starCardImg.classList.add("is-loaded");
-          cache.loadPreview(pUrl, pFb, "high"); // register in LRU cache from browser disk/mem cache
+          cache.loadPreview(pUrl, pFb, "high");
         }
       };
       starCardImg.onerror = () => {
@@ -480,18 +412,13 @@ function showStarCard(index, pinned = false) {
       starCardImg.src = pUrl;
     }
 
-    // Predictive full-res preload for instant 0 ms enlarge!
     if (!item.v) {
       cache.loadFull(fullUrl(item), fullFallbackUrl(item), "high");
     }
 
-    // Quietly warm 3 nearest neighbor stars for buttery sweeping
     const neighbors = engine.findNearestNeighbors(index, 3);
     cache.enqueueWarm(
-      neighbors.map((ni) => ({
-        url: previewUrl(items[ni]),
-        fallback: previewFallbackUrl(items[ni]),
-      }))
+      neighbors.map((ni) => ({ url: previewUrl(items[ni]), fallback: previewFallbackUrl(items[ni]) }))
     );
   }
 
@@ -532,7 +459,7 @@ function hideCard() {
 }
 
 function handleHover(hit) {
-  if (activeCard?.pinned) return; // keep tapped/pinned card open until user dismisses or clicks
+  if (activeCard?.pinned) return;
   if (!hit) {
     clearTimeout(cardHoverGrace);
     cardHoverGrace = setTimeout(() => {
@@ -549,10 +476,9 @@ function openLightbox(idx) {
   if (idx < 0 || idx >= items.length) return;
   lightboxIdx = idx;
   hideCard();
-  cache.setWarmPaused(true); // give 100% bandwidth to the active enlarged photo!
+  cache.setWarmPaused(true);
   engine?.setSelectState(idx, false);
   engine?.flyToStar(idx, 24);
-
   lightbox.hidden = false;
   loadLightboxItem(idx);
 }
@@ -580,9 +506,7 @@ function loadLightboxItem(idx) {
     lbVideo.poster = previewUrl(item);
 
     let triedFb = false;
-    lbVideo.oncanplay = () => {
-      if (token === lbToken) lbProgress.hidden = true;
-    };
+    lbVideo.oncanplay = () => { if (token === lbToken) lbProgress.hidden = true; };
     lbVideo.onerror = () => {
       if (token !== lbToken) return;
       if (!triedFb) {
@@ -603,12 +527,10 @@ function loadLightboxItem(idx) {
   lbThumb.hidden = false;
   lbFull.hidden = false;
 
-  // Frame 1: display cached preview synchronously with zero wait
   const pUrl = previewUrl(item);
   const cachedPrev = cache.getPreview(pUrl);
   lbThumb.src = cachedPrev && cachedPrev.ready ? cachedPrev.src : pUrl;
 
-  // Check if full-res was ALREADY preloaded when card appeared -> 0 ms instant crisp render!
   const fUrl = fullUrl(item);
   const cachedFull = cache.getFull(fUrl);
   if (cachedFull && cachedFull.ready) {
@@ -629,10 +551,7 @@ function loadLightboxItem(idx) {
     });
   }
 
-  // Silently preload next & prev full-res images for instant arrow/swipe travel
-  const nextIdx = (idx + 1) % items.length;
-  const prevIdx = (idx - 1 + items.length) % items.length;
-  for (const ni of [nextIdx, prevIdx]) {
+  for (const ni of [(idx + 1) % items.length, (idx - 1 + items.length) % items.length]) {
     const nItem = items[ni];
     if (nItem && !nItem.v) {
       cache.loadFull(fullUrl(nItem), fullFallbackUrl(nItem), "low");
@@ -664,13 +583,10 @@ function stepLightbox(delta) {
 }
 
 function toggleSlideshow() {
-  if (slideshowTimer) {
-    stopSlideshow();
-  } else {
+  if (slideshowTimer) stopSlideshow();
+  else {
     lbPlay.setAttribute("aria-pressed", "true");
-    slideshowTimer = setInterval(() => {
-      if (!lightbox.hidden) stepLightbox(1);
-    }, 3800);
+    slideshowTimer = setInterval(() => { if (!lightbox.hidden) stepLightbox(1); }, 3800);
   }
 }
 
@@ -694,34 +610,6 @@ function closeLetter() {
   letterModal.hidden = true;
   engine?.setSelectState(-1, false);
   updateCardAndReticle();
-}
-
-// ---------- Jump Actions ----------
-function jumpToStarAndShowCard(idx, notice) {
-  if (!engine || idx < 0 || idx >= items.length) return;
-  engine.flyToStar(idx, 30);
-  showStarCard(idx, true);
-  if (notice) showToast(notice, 2600);
-}
-
-function jumpRandomMemory() {
-  const pool = [];
-  for (let i = 0; i < items.length; i++) {
-    if (!activeYear || (items[i].t && new Date(items[i].t).getFullYear() === activeYear)) {
-      pool.push(i);
-    }
-  }
-  if (!pool.length) return;
-  const idx = pool[Math.floor(Math.random() * pool.length)];
-  jumpToStarAndShowCard(idx);
-}
-
-function jumpOnThisDay() {
-  if (!otdIndices.length) return;
-  const idx = otdIndices[otdCursor % otdIndices.length];
-  otdCursor++;
-  const yr = new Date(items[idx].t).getFullYear();
-  jumpToStarAndShowCard(idx, `On this day · ${yr} (${((otdCursor - 1) % otdIndices.length) + 1}/${otdIndices.length})`);
 }
 
 function toggleHeartDive() {
@@ -751,17 +639,14 @@ function updateDepthUI(progress, heartReveal) {
 let draggingDepth = false;
 function scrubDepth(clientY) {
   const r = depthTrack.getBoundingClientRect();
-  const t = clamp((clientY - r.top) / Math.max(1, r.height), 0, 1);
-  engine?.setDepthProgress(t);
+  engine?.setDepthProgress(clamp((clientY - r.top) / Math.max(1, r.height), 0, 1));
 }
 depthTrack.addEventListener("pointerdown", (e) => {
   draggingDepth = true;
   depthTrack.setPointerCapture(e.pointerId);
   scrubDepth(e.clientY);
 });
-depthTrack.addEventListener("pointermove", (e) => {
-  if (draggingDepth) scrubDepth(e.clientY);
-});
+depthTrack.addEventListener("pointermove", (e) => { if (draggingDepth) scrubDepth(e.clientY); });
 depthTrack.addEventListener("pointerup", () => { draggingDepth = false; });
 depthTopBtn.addEventListener("click", () => { hideCard(); engine?.resetView(); });
 depthBottomBtn.addEventListener("click", () => { hideCard(); engine?.diveToHeart(); });
@@ -770,49 +655,48 @@ depthBottomBtn.addEventListener("click", () => { hideCard(); engine?.diveToHeart
 starCard.addEventListener("pointerenter", () => clearTimeout(cardHoverGrace));
 starCard.addEventListener("pointerleave", () => {
   if (!activeCard?.pinned && !isCoarse) {
-    cardHoverGrace = setTimeout(() => {
-      if (!activeCard?.pinned) hideCard();
-    }, 120);
+    cardHoverGrace = setTimeout(() => { if (!activeCard?.pinned) hideCard(); }, 120);
   }
 });
 starCard.addEventListener("click", (e) => {
   if (e.target.closest("#star-card-close")) return;
-  if (activeCard?.type === "star") {
-    openLightbox(activeCard.index);
-  }
+  if (activeCard?.type === "star") openLightbox(activeCard.index);
 });
-starCardClose.addEventListener("click", (e) => {
-  e.stopPropagation();
-  hideCard();
-});
+starCardClose.addEventListener("click", (e) => { e.stopPropagation(); hideCard(); });
 
 northCard.addEventListener("pointerenter", () => clearTimeout(cardHoverGrace));
 northCard.addEventListener("pointerleave", () => {
   if (!activeCard?.pinned && !isCoarse) {
-    cardHoverGrace = setTimeout(() => {
-      if (!activeCard?.pinned) hideCard();
-    }, 120);
+    cardHoverGrace = setTimeout(() => { if (!activeCard?.pinned) hideCard(); }, 120);
   }
 });
 northCard.addEventListener("click", () => openLetter());
 
 btnEnter.addEventListener("click", () => {
+  if (entered) return;
   entered = true;
-  introOverlay.classList.add("is-dismissed");
-  hudTop.classList.remove("is-hidden");
-  hudBottom.classList.remove("is-hidden");
-  depthRail.classList.remove("is-hidden");
+  btnEnter.disabled = true;
+
+  // Launch smooth upward zoom-into-the-sky warp transition!
   engine?.enterSky();
-  setTimeout(warmVisibleStars, 600);
+  if (introFX) {
+    introFX.triggerWarp(() => {
+      hudTop.classList.remove("is-hidden");
+      hudBottom.classList.remove("is-hidden");
+      depthRail.classList.remove("is-hidden");
+      setTimeout(warmVisibleStars, 400);
+    });
+  } else {
+    introOverlay.classList.add("is-dismissed");
+    hudTop.classList.remove("is-hidden");
+    hudBottom.classList.remove("is-hidden");
+    depthRail.classList.remove("is-hidden");
+    setTimeout(warmVisibleStars, 400);
+  }
 });
 
-btnOtd.addEventListener("click", jumpOnThisDay);
 btnHeart.addEventListener("click", toggleHeartDive);
-btnSurprise.addEventListener("click", jumpRandomMemory);
-btnReset.addEventListener("click", () => {
-  hideCard();
-  engine?.resetView();
-});
+btnReset.addEventListener("click", () => { hideCard(); engine?.resetView(); });
 
 btnAudio.addEventListener("click", async () => {
   if (!audio) return;
@@ -828,14 +712,11 @@ lbClose.addEventListener("click", closeLightbox);
 lbBackdrop.addEventListener("click", closeLightbox);
 lbPrev.addEventListener("click", () => stepLightbox(-1));
 lbNext.addEventListener("click", () => stepLightbox(1));
-lbRetry.addEventListener("click", () => {
-  if (lightboxIdx >= 0) loadLightboxItem(lightboxIdx);
-});
+lbRetry.addEventListener("click", () => { if (lightboxIdx >= 0) loadLightboxItem(lightboxIdx); });
 
 letterClose.addEventListener("click", closeLetter);
 letterBackdrop.addEventListener("click", closeLetter);
 
-// Swipe inside enlarged lightbox
 let swipeX = 0, swipeY = 0;
 lbFrame.addEventListener("touchstart", (e) => {
   if (e.touches.length !== 1) return;
@@ -875,7 +756,6 @@ window.addEventListener("keydown", (e) => {
   const k = e.key.toLowerCase();
   if (k === "r") { hideCard(); engine?.resetView(); }
   else if (k === "h") toggleHeartDive();
-  else if (k === "s") jumpRandomMemory();
   else if (k === "m") btnAudio.click();
 });
 
@@ -883,6 +763,13 @@ window.addEventListener("keydown", (e) => {
 async function init() {
   hydrateConfig();
   audio = new AmbientAudio(SITE_CONFIG.musicUrl, showToast);
+
+  // Start dreamy twinkling stars, fireflies & shooting stars on the moonlit intro scene immediately
+  try {
+    introFX = new IntroSceneFX(introFxCanvas, introOverlay);
+  } catch {
+    introFX = null;
+  }
 
   try {
     const res = await fetch(SITE_CONFIG.photosJsonUrl);
@@ -907,50 +794,35 @@ async function init() {
     metaText += minY === maxY ? ` · ${minY}` : ` · ${minY}–${maxY}`;
   }
   brandMeta.textContent = metaText;
-  introSubtitle.textContent = `${items.length.toLocaleString()} stars across one sky — and a secret at the heart.`;
+  introSubtitle.textContent = `${items.length.toLocaleString()} stars across the Milky Way — and a secret at the heart.`;
 
   buildYearPills();
-  findOnThisDay();
 
   try {
     engine = new SkyEngine(canvas, items, {
       onHover: (hit) => handleHover(hit),
       onClick: (hit, isTouch) => {
         if (hit.type === "north") {
-          if (isTouch && activeCard?.type !== "north") {
-            showNorthCard(true);
-          } else {
-            openLetter();
-          }
+          if (isTouch && activeCard?.type !== "north") showNorthCard(true);
+          else openLetter();
           return;
         }
-        // Tapping a star on phone pops up the floating card RIGHT next to the star!
-        // Tapping the same star again OR tapping the card enlarges it!
         if (isTouch) {
-          if (activeCard?.type === "star" && activeCard.index === hit.index) {
-            openLightbox(hit.index);
-          } else {
-            showStarCard(hit.index, true);
-          }
+          if (activeCard?.type === "star" && activeCard.index === hit.index) openLightbox(hit.index);
+          else showStarCard(hit.index, true);
         } else {
           openLightbox(hit.index);
         }
       },
-      onEmptyClick: () => {
-        hideCard();
-      },
+      onEmptyClick: () => hideCard(),
       onInteract: () => {
         if (!hintFaded) {
           hintFaded = true;
           setTimeout(() => hudHint.classList.add("is-hidden"), 2800);
         }
       },
-      onDepthChange: (progress, heartReveal) => {
-        updateDepthUI(progress, heartReveal);
-      },
-      onFrame: () => {
-        updateCardAndReticle();
-      },
+      onDepthChange: (progress, heartReveal) => updateDepthUI(progress, heartReveal),
+      onFrame: () => updateCardAndReticle(),
     });
   } catch (err) {
     introError.hidden = false;
