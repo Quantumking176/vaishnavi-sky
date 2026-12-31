@@ -1,0 +1,285 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="theme-color" content="#04050c" />
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23050611'/%3E%3Cpath d='M32 10l4.2 15.8L52 30l-15.8 4.2L32 50l-4.2-15.8L12 30l15.8-4.2z' fill='%23ffd89b'/%3E%3C/svg%3E"
+    />
+    <!-- Preconnect directly to Google Photos CDN so first star tap/hover is fast -->
+    <link rel="dns-prefetch" href="https://lh3.googleusercontent.com" />
+    <link rel="preconnect" href="https://lh3.googleusercontent.com" crossorigin />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;0,600;1,400&family=Plus+Jakarta+Sans:wght@300;400;500&display=swap"
+      rel="stylesheet"
+    />
+    <title>Vaishnavi's Sky</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <!-- Fullscreen 3D Star Sky Canvas -->
+    <canvas id="sky-canvas" aria-label="Interactive 3D sky of memories"></canvas>
+
+    <!-- Delicate magnetic star reticle -->
+    <div id="star-reticle" class="star-reticle" aria-hidden="true">
+      <span class="reticle-ring"></span>
+      <span class="reticle-core"></span>
+    </div>
+
+    <!-- Subtle connecting pointer line from floating card to its star -->
+    <svg id="card-tether" class="card-tether" aria-hidden="true">
+      <line id="card-tether-line" x1="0" y1="0" x2="0" y2="0" />
+    </svg>
+
+    <!-- Minimal Corner HUD -->
+    <header id="hud-top" class="hud-top is-hidden">
+      <div class="brand-lockup">
+        <span class="brand-star" aria-hidden="true">✦</span>
+        <div>
+          <h1 id="brand-title" class="brand-title">Vaishnavi's Sky</h1>
+          <p id="brand-meta" class="brand-meta">Loading constellation…</p>
+        </div>
+      </div>
+
+      <div class="hud-actions">
+        <button
+          id="btn-otd"
+          class="icon-btn icon-btn-otd"
+          type="button"
+          title="On this day memories"
+          aria-label="On this day memories"
+          hidden
+        >
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="4" width="18" height="17" rx="3" />
+            <path d="M8 2v4M16 2v4M3 10h18" />
+            <circle cx="12" cy="15.5" r="1.4" fill="currentColor" stroke="none" />
+          </svg>
+          <span id="otd-dot" class="otd-badge"></span>
+        </button>
+
+        <button
+          id="btn-heart"
+          class="icon-btn icon-btn-heart"
+          type="button"
+          title="Dive to the heart of the sky (H)"
+          aria-label="Dive to the heart of the sky"
+          aria-pressed="false"
+        >
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 20.5s-7-4.4-9.2-8.4C1.2 9.1 2.9 5.5 6.5 5.1c2-.2 3.8.8 5.5 2.7 1.7-1.9 3.5-2.9 5.5-2.7 3.6.4 5.3 4 3.7 7-2.2 4-9.2 8.4-9.2 8.4z" />
+          </svg>
+        </button>
+
+        <button
+          id="btn-surprise"
+          class="icon-btn"
+          type="button"
+          title="Surprise memory (S)"
+          aria-label="Jump to a random memory"
+        >
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 3l1.9 5.3L19 10.2l-5.1 1.9L12 17.5l-1.9-5.4L5 10.2l5.1-1.9L12 3z" />
+            <path d="M19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8L19 16z" opacity="0.7" />
+          </svg>
+        </button>
+
+        <button
+          id="btn-reset"
+          class="icon-btn"
+          type="button"
+          title="Full sky view (R)"
+          aria-label="Reset to full sky view"
+        >
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3" />
+            <path d="M12 2v3M12 19v3M2 12h3M19 12h3" />
+          </svg>
+        </button>
+
+        <button
+          id="btn-audio"
+          class="icon-btn"
+          type="button"
+          title="Toggle ambient music (M)"
+          aria-label="Toggle ambient music"
+          aria-pressed="false"
+        >
+          <svg class="icon-sound-off" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M11 5L6 9H2v6h4l5 4V5z" />
+            <path d="M22 9l-6 6M16 9l6 6" />
+          </svg>
+          <svg class="icon-sound-on" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M11 5L6 9H2v6h4l5 4V5z" />
+            <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+            <path d="M19.07 4.93a10 10 0 0 1 0 14.14" opacity="0.7" />
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Delicate right-edge zoom depth indicator (Sky -> Heart) -->
+    <aside id="depth-rail" class="depth-rail is-hidden" aria-label="Zoom depth to heart">
+      <button id="depth-top-btn" class="depth-label" type="button" title="Full Sky">Sky</button>
+      <div id="depth-track" class="depth-track" role="slider" aria-label="Depth toward the heart" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" tabindex="0">
+        <div id="depth-fill" class="depth-fill"></div>
+        <div id="depth-thumb" class="depth-thumb"></div>
+      </div>
+      <button id="depth-bottom-btn" class="depth-label depth-label-heart" type="button" title="Heart of the sky">♥</button>
+    </aside>
+
+    <!-- Quiet bottom year filter pills + interaction hint -->
+    <footer id="hud-bottom" class="hud-bottom is-hidden">
+      <div id="year-filter" class="year-filter" role="group" aria-label="Filter stars by year"></div>
+      <div id="hud-hint" class="hud-hint" aria-live="polite"></div>
+    </footer>
+
+    <!-- Floating on-screen star card (anchored right next to the hovered/tapped star on BOTH PC & phone) -->
+    <aside id="star-card" class="star-card" aria-hidden="true">
+      <button id="star-card-close" class="star-card-close" type="button" aria-label="Close card" hidden>
+        <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+          <path d="M18 6L6 18M6 6l12 12" />
+        </svg>
+      </button>
+      <div class="polaroid-media" id="star-card-media">
+        <div class="media-shimmer"></div>
+        <img id="star-card-img" alt="Memory preview" referrerpolicy="no-referrer" decoding="async" />
+        <span id="star-card-video" class="video-badge" hidden>
+          <svg viewBox="0 0 24 24" width="10" height="10" fill="currentColor">
+            <path d="M8 5v14l11-7z" />
+          </svg>
+          Video
+        </span>
+        <span class="enlarge-chip" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" />
+          </svg>
+        </span>
+      </div>
+      <div class="polaroid-meta">
+        <span id="star-card-date" class="polaroid-date"></span>
+        <span id="star-card-index" class="polaroid-index"></span>
+      </div>
+      <div class="polaroid-bottom">
+        <span id="star-card-time" class="polaroid-time"></span>
+        <span id="star-card-cta" class="polaroid-sub">Tap to enlarge</span>
+      </div>
+    </aside>
+
+    <!-- North Star floating card (right beside the star on hover or tap) -->
+    <aside id="north-card" class="north-card" aria-hidden="true">
+      <span class="north-card-star">✦</span>
+      <div>
+        <div class="north-card-title" id="north-card-title">The North Star</div>
+        <div class="north-card-sub" id="north-card-sub">A note written for you</div>
+      </div>
+    </aside>
+
+    <!-- Full-size enlarged memory lightbox -->
+    <div id="lightbox" class="lightbox" role="dialog" aria-modal="true" aria-label="Memory viewer" hidden>
+      <div class="lightbox-backdrop" id="lightbox-backdrop"></div>
+
+      <div class="lb-top-controls">
+        <button id="lb-play" class="lb-icon-btn" type="button" title="Slideshow (Space)" aria-label="Toggle slideshow" aria-pressed="false">
+          <svg class="icon-play" viewBox="0 0 24 24" width="17" height="17" fill="currentColor">
+            <path d="M7 5v14l11-7z" />
+          </svg>
+          <svg class="icon-pause" viewBox="0 0 24 24" width="17" height="17" fill="currentColor">
+            <rect x="6" y="5" width="4" height="14" rx="1" />
+            <rect x="14" y="5" width="4" height="14" rx="1" />
+          </svg>
+        </button>
+
+        <button id="lb-close" class="lb-icon-btn" type="button" aria-label="Close (Esc)">
+          <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round">
+            <path d="M18 6L6 18M6 6l12 12" />
+          </svg>
+        </button>
+      </div>
+
+      <button id="lb-prev" class="lb-nav lb-prev" type="button" aria-label="Previous memory">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M15 18l-6-6 6-6" />
+        </svg>
+      </button>
+
+      <figure class="lb-stage" id="lb-stage">
+        <div class="lb-frame" id="lb-frame">
+          <div id="lb-progress" class="lb-progress" hidden></div>
+          <img id="lb-thumb" class="lb-layer lb-thumb" alt="" referrerpolicy="no-referrer" />
+          <img id="lb-full" class="lb-layer lb-full" alt="Memory" referrerpolicy="no-referrer" />
+          <video
+            id="lb-video"
+            class="lb-layer lb-video"
+            controls
+            playsinline
+            preload="auto"
+            referrerpolicy="no-referrer"
+            hidden
+          ></video>
+          <div id="lb-error" class="lb-error" hidden>
+            <p>This photo couldn't load right now.</p>
+            <button id="lb-retry" type="button" class="pill-btn pill-btn-small">Try again</button>
+          </div>
+        </div>
+        <figcaption class="lb-caption">
+          <span id="lb-date" class="lb-date"></span>
+          <span class="lb-dot" aria-hidden="true">·</span>
+          <span id="lb-time" class="lb-time"></span>
+          <span class="lb-dot" aria-hidden="true">·</span>
+          <span id="lb-index" class="lb-index"></span>
+        </figcaption>
+      </figure>
+
+      <button id="lb-next" class="lb-nav lb-next" type="button" aria-label="Next memory">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M9 18l6-6-6-6" />
+        </svg>
+      </button>
+    </div>
+
+    <!-- North Star love letter modal -->
+    <div id="letter-modal" class="letter-modal" role="dialog" aria-modal="true" aria-labelledby="letter-title" hidden>
+      <div class="letter-backdrop" id="letter-backdrop"></div>
+      <article class="letter-card">
+        <button id="letter-close" class="letter-close" type="button" aria-label="Close letter (Esc)">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round">
+            <path d="M18 6L6 18M6 6l12 12" />
+          </svg>
+        </button>
+        <div class="letter-emblem" aria-hidden="true">✦</div>
+        <p id="letter-eyebrow" class="letter-eyebrow">The North Star</p>
+        <h2 id="letter-title" class="letter-title">For Vaishnavi</h2>
+        <div id="letter-body" class="letter-body"></div>
+        <p id="letter-signoff" class="letter-signoff"></p>
+      </article>
+    </div>
+
+    <!-- Opening veil over the live animated full sky -->
+    <div id="intro-overlay" class="intro-overlay">
+      <div class="intro-content">
+        <div class="intro-emblem" aria-hidden="true">✦</div>
+        <h1 id="intro-title" class="intro-title">Vaishnavi's Sky</h1>
+        <p id="intro-subtitle" class="intro-subtitle">A whole sky of moments, with a secret waiting at the heart.</p>
+        <button id="btn-enter" class="pill-btn" type="button">
+          <span>Enter the sky</span>
+        </button>
+        <p id="intro-error" class="intro-error" hidden></p>
+      </div>
+    </div>
+
+    <!-- Quiet status toast -->
+    <div id="toast" class="toast" role="status" aria-live="polite" aria-hidden="true"></div>
+
+    <script type="module" src="./src/app.js"></script>
+  </body>
+</html>

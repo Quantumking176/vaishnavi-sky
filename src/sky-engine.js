@@ -1,0 +1,1294 @@
+import { buildStarLayout } from "./stars-layout.js";
+import { Canvas2DBackend } from "./canvas-fallback.js";
+
+// ---------- Minimal column-major mat4 math ----------
+function mat4Perspective(out, fovRad, aspect, near, far) {
+  const f = 1.0 / Math.tan(fovRad * 0.5);
+  const nf = 1.0 / (near - far);
+  out[0] = f / aspect; out[1] = 0; out[2] = 0; out[3] = 0;
+  out[4] = 0; out[5] = f; out[6] = 0; out[7] = 0;
+  out[8] = 0; out[9] = 0; out[10] = (far + near) * nf; out[11] = -1;
+  out[12] = 0; out[13] = 0; out[14] = 2 * far * near * nf; out[15] = 0;
+}
+
+function mat4LookAt(out, ex, ey, ez, tx, ty, tz, outBasis) {
+  let zx = ex - tx, zy = ey - ty, zz = ez - tz;
+  let len = Math.hypot(zx, zy, zz) || 1;
+  zx /= len; zy /= len; zz /= len;
+
+  let xx = zz, xy = 0, xz = -zx;
+  len = Math.hypot(xx, xy, xz);
+  if (len < 1e-5) {
+    xx = 1; xy = 0; xz = 0;
+  } else {
+    xx /= len; xy /= len; xz /= len;
+  }
+
+  const yx = zy * xz - zz * xy;
+  const yy = zz * xx - zx * xz;
+  const yz = zx * xy - zy * xx;
+
+  out[0] = xx; out[1] = yx; out[2] = zx; out[3] = 0;
+  out[4] = xy; out[5] = yy; out[6] = zy; out[7] = 0;
+  out[8] = xz; out[9] = yz; out[10] = zz; out[11] = 0;
+  out[12] = -(xx * ex + xy * ey + xz * ez);
+  out[13] = -(yx * ex + yy * ey + yz * ez);
+  out[14] = -(zx * ex + zy * ey + zz * ez);
+  out[15] = 1;
+
+  if (outBasis) {
+    outBasis.rx = xx; outBasis.ry = xy; outBasis.rz = xz;
+    outBasis.ux = yx; outBasis.uy = yy; outBasis.uz = yz;
+    outBasis.fx = -zx; outBasis.fy = -zy; outBasis.fz = -zz;
+  }
+}
+
+function mat4Multiply(out, a, b) {
+  for (let c = 0; c < 4; c++) {
+    const c4 = c * 4;
+    const b0 = b[c4], b1 = b[c4 + 1], b2 = b[c4 + 2], b3 = b[c4 + 3];
+    out[c4]     = a[0] * b0 + a[4] * b1 + a[8]  * b2 + a[12] * b3;
+    out[c4 + 1] = a[1] * b0 + a[5] * b1 + a[9]  * b2 + a[13] * b3;
+    out[c4 + 2] = a[2] * b0 + a[6] * b1 + a[10] * b2 + a[14] * b3;
+    out[c4 + 3] = a[3] * b0 + a[7] * b1 + a[11] * b2 + a[15] * b3;
+  }
+}
+
+function clamp(v, min, max) {
+  return v < min ? min : v > max ? max : v;
+}
+
+function smoothstep(edge0, edge1, x) {
+  const t = clamp((x - edge0) / (edge1 - edge0), 0, 1);
+  return t * t * (3 - 2 * t);
+}
+
+function compileShader(gl, type, source) {
+  const s = gl.createShader(type);
+  gl.shaderSource(s, source);
+  gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
+    const info = gl.getShaderInfoLog(s);
+    gl.deleteShader(s);
+    throw new Error(`Shader compile error: ${info}`);
+  }
+  return s;
+}
+
+function createProgram(gl, vsSrc, fsSrc) {
+  const p = gl.createProgram();
+  const vs = compileShader(gl, gl.VERTEX_SHADER, vsSrc);
+  const fs = compileShader(gl, gl.FRAGMENT_SHADER, fsSrc);
+  gl.attachShader(p, vs);
+  gl.attachShader(p, fs);
+  gl.linkProgram(p);
+  gl.deleteShader(vs);
+  gl.deleteShader(fs);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
+    const info = gl.getProgramInfoLog(p);
+    gl.deleteProgram(p);
+    throw new Error(`Program link error: ${info}`);
+  }
+  return p;
+}
+
+// ---------- GLSL Shaders (WebGL 1/2 compatible, lightweight for mobile GPUs) ----------
+
+// 1. Deep-space procedural nebula anchored to camera direction
+const NEBULA_VS = `
+  attribute vec2 aPos;
+  varying vec2 vUv;
+  void main() {
+    vUv = aPos;
+    gl_Position = vec4(aPos, 0.9999, 1.0);
+  }
+`;
+
+const NEBULA_FS = `
+  precision mediump float;
+  varying vec2 vUv;
+  uniform float uTime;
+  uniform float uAspect;
+  uniform float uTanHalfFov;
+  uniform float uHeartReveal;
+  uniform vec3 uCamRight;
+  uniform vec3 uCamUp;
+  uniform vec3 uCamFwd;
+
+  float hash21(vec2 p) {
+    p = fract(p * vec2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return fract(p.x * p.y);
+  }
+
+  float noise2(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float a = hash21(i);
+    float b = hash21(i + vec2(1.0, 0.0));
+    float c = hash21(i + vec2(0.0, 1.0));
+    float d = hash21(i + vec2(1.0, 1.0));
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+  }
+
+  float fbm2(vec2 p) {
+    float v = 0.0;
+    float a = 0.5;
+    for (int i = 0; i < 3; i++) {
+      v += a * noise2(p);
+      p = p * 2.04 + vec2(3.1, 7.4);
+      a *= 0.5;
+    }
+    return v;
+  }
+
+  void main() {
+    vec3 dir = normalize(
+      uCamFwd +
+      uCamRight * (vUv.x * uAspect * uTanHalfFov) +
+      uCamUp * (vUv.y * uTanHalfFov)
+    );
+
+    vec2 skyUv = vec2(atan(dir.z, dir.x) * 1.15, asin(clamp(dir.y, -1.0, 1.0)) * 2.1);
+    float slow = uTime * 0.012;
+    float n1 = fbm2(skyUv * 1.55 + vec2(slow, -slow * 0.4));
+    float n2 = fbm2(skyUv * 2.8 - vec2(slow * 0.6, slow * 0.8));
+
+    // Tilted Milky Way diagonal river across the full sky
+    vec3 bandAxis = normalize(vec3(-0.42, 0.88, 0.22));
+    float band = exp(-abs(dot(dir, bandAxis)) * 3.6);
+
+    vec3 deep = vec3(0.015, 0.02, 0.052);
+    vec3 indigo = vec3(0.068, 0.094, 0.23);
+    vec3 plum = vec3(0.175, 0.076, 0.195);
+    vec3 rose = vec3(0.30, 0.115, 0.19);
+
+    vec3 col = deep;
+    col += indigo * smoothstep(0.24, 0.82, n1) * (0.55 + band * 0.68);
+    col += plum * smoothstep(0.36, 0.90, n2) * (0.38 + band * 0.55);
+    col += rose * smoothstep(0.54, 0.96, n1 * 0.56 + n2 * 0.6) * band * 0.44;
+
+    // Gentle rose-champagne core radiance blooming as you reach the Heart of the galaxy
+    float centerGlow = exp(-dot(vUv * vec2(uAspect, 1.0), vUv * vec2(uAspect, 1.0)) * 0.82);
+    col += vec3(0.12, 0.048, 0.088) * centerGlow * (0.28 + uHeartReveal * 0.88);
+
+    float vig = 1.0 - smoothstep(0.6, 1.72, length(vUv));
+    col *= 0.82 + 0.18 * vig;
+    float dither = (hash21(gl_FragCoord.xy) - 0.5) * 0.004;
+    gl_FragColor = vec4(max(col + dither, 0.0), 1.0);
+  }
+`;
+
+// 2. Distant background dust stars
+const BG_STAR_VS = `
+  attribute vec3 aPos;
+  attribute vec3 aColor;
+  attribute float aSize;
+  attribute float aPhase;
+  uniform mat4 uVP;
+  uniform float uTime;
+  uniform float uDpr;
+  varying vec3 vColor;
+  varying float vAlpha;
+
+  void main() {
+    gl_Position = uVP * vec4(aPos, 1.0);
+    float tw = 0.65 + 0.35 * sin(uTime * (0.7 + aPhase * 0.14) + aPhase * 6.2831);
+    gl_PointSize = clamp(aSize * 2.6 * uDpr, 1.0, 9.0);
+    vColor = aColor;
+    vAlpha = (0.34 + 0.48 * aSize) * tw;
+  }
+`;
+
+const BG_STAR_FS = `
+  precision mediump float;
+  varying vec3 vColor;
+  varying float vAlpha;
+  void main() {
+    vec2 uv = gl_PointCoord - 0.5;
+    float d = length(uv);
+    if (d > 0.5) discard;
+    float glow = exp(-d * d * 24.0);
+    float core = exp(-d * d * 95.0);
+    vec3 c = vColor * glow + vec3(1.0) * core * 0.55;
+    gl_FragColor = vec4(c, (glow * 0.72 + core * 0.45) * vAlpha);
+  }
+`;
+
+// 3. Interactive memory stars (all 1,405 photos in one draw call!)
+const STAR_VS = `
+  precision highp float;
+  attribute vec3 aPos;
+  attribute vec3 aColor;
+  attribute float aSize;
+  attribute float aPhase;
+  attribute float aGroup;
+  attribute float aYear;
+  attribute float aIndex;
+
+  uniform mat4 uVP;
+  uniform float uTime;
+  uniform float uDpr;
+  uniform float uHeight;
+  uniform float uHoverIdx;
+  uniform float uSelectIdx;
+  uniform float uHeartReveal;
+  uniform float uActiveYear; // 0 = All
+
+  varying vec3 vColor;
+  varying float vAlpha;
+  varying float vHighlight;
+  varying float vSpark;
+
+  void main() {
+    vec4 clip = uVP * vec4(aPos, 1.0);
+    gl_Position = clip;
+
+    float isHover = 1.0 - step(0.5, abs(aIndex - uHoverIdx));
+    float isSelect = 1.0 - step(0.5, abs(aIndex - uSelectIdx));
+    float hl = max(isHover, isSelect);
+
+    float yearMatch = uActiveYear < 1.0 ? 1.0 : (1.0 - step(0.5, abs(aYear - uActiveYear)));
+    float dist = max(clip.w, 6.0);
+    float twSpeed = 1.1 + mod(aPhase * 1.9, 1.5);
+    float tw = 0.76 + 0.24 * sin(uTime * twSpeed + aPhase * 3.14159);
+
+    // Subtle heartbeat glow on inner heart stars once revealed
+    float beat = aGroup * uHeartReveal * (0.08 * pow(0.5 + 0.5 * sin(uTime * 1.2 - length(aPos.xy) * 0.14), 3.0));
+
+    // Keep the heart understated from far out so the full sky looks open & natural;
+    // bloom the heart into crisp individual stars as you zoom deep into the core!
+    float groupScale = mix(1.0 - uHeartReveal * 0.24, 0.52 + uHeartReveal * 0.42, aGroup);
+    float scaleFactor = (uHeight / dist) * 0.44;
+    float basePt = aSize * groupScale * scaleFactor * (0.86 + 0.28 * uDpr * 0.5);
+    float boosted = basePt * (1.0 + beat * 1.4) + hl * (16.0 * uDpr);
+
+    gl_PointSize = clamp(boosted, mix(2.8, 1.8, aGroup) * uDpr * 0.72, mix(26.0, 18.0, aGroup) * uDpr + hl * 20.0);
+
+    float groupAlpha = mix(1.0 - uHeartReveal * 0.28, 0.34 + uHeartReveal * 0.38, aGroup);
+    float yearDim = mix(0.16, 1.0, yearMatch);
+    vColor = mix(aColor * mix(1.0, 1.08, aGroup * uHeartReveal), vec3(1.0, 0.92, 0.74), hl * 0.76);
+    vAlpha = clamp((0.66 + 0.32 * tw) * groupAlpha * yearDim + hl * 0.72, 0.0, 1.0);
+    vHighlight = hl;
+    vSpark = (step(1.88, aSize) * mix(1.0, uHeartReveal, aGroup) * yearMatch) + hl;
+  }
+`;
+
+const STAR_FS = `
+  precision mediump float;
+  varying vec3 vColor;
+  varying float vAlpha;
+  varying float vHighlight;
+  varying float vSpark;
+
+  void main() {
+    vec2 uv = gl_PointCoord - 0.5;
+    float d = length(uv);
+    if (d > 0.5) discard;
+
+    float core = exp(-d * d * 78.0);
+    float mid = exp(-d * d * 20.0);
+    float halo = exp(-d * 7.2) * (0.34 + vHighlight * 0.44);
+
+    float spikeX = exp(-abs(uv.y) * 38.0) * exp(-abs(uv.x) * 6.5);
+    float spikeY = exp(-abs(uv.x) * 38.0) * exp(-abs(uv.y) * 6.5);
+    float spike = (spikeX + spikeY) * clamp(vSpark, 0.0, 1.0) * (0.3 + vHighlight * 0.6);
+
+    vec3 col = vColor * (mid * 0.95 + halo + spike * 0.9) + vec3(1.0, 0.98, 0.95) * core * 1.18;
+    float alpha = clamp((core * 1.05 + mid * 0.7 + halo * 0.64 + spike * 0.58) * vAlpha, 0.0, 1.0);
+    gl_FragColor = vec4(col, alpha);
+  }
+`;
+
+// 4. Crisp camera-facing Billboard Quad for the Golden North Star (unlimited razor-sharp size!)
+const NORTH_VS = `
+  attribute vec2 aCorner; // [-1..1]
+  uniform mat4 uVP;
+  uniform vec3 uCenter;
+  uniform vec3 uRight;
+  uniform vec3 uUp;
+  uniform float uSizeWorld;
+  varying vec2 vUv;
+  void main() {
+    vUv = aCorner;
+    vec3 world = uCenter + (uRight * aCorner.x + uUp * aCorner.y) * uSizeWorld;
+    gl_Position = uVP * vec4(world, 1.0);
+  }
+`;
+
+const NORTH_FS = `
+  precision mediump float;
+  varying vec2 vUv;
+  uniform float uTime;
+  uniform float uPulse;
+  void main() {
+    vec2 p = vUv;
+    float d = length(p);
+    if (d > 1.0) discard;
+
+    // Tiny luminous ivory-gold pinpoint core
+    float core = exp(-d * d * 190.0);
+    // Warm champagne corona
+    float inner = exp(-d * d * 28.0);
+    float halo = exp(-d * 4.8) * (0.28 + uPulse * 0.16);
+
+    // Delicate whisper halo ring
+    float ring = exp(-pow((d - 0.30) * 28.0, 2.0)) * (0.14 + uPulse * 0.18);
+
+    // Ultra-fine Polaris 4-point diffraction spikes (vertical gracefully taller)
+    float sVert = exp(-abs(p.x) * (58.0 - 24.0 * abs(p.y))) * pow(max(0.0, 1.0 - abs(p.y) / 0.96), 1.6);
+    float sHorz = exp(-abs(p.y) * (62.0 - 24.0 * abs(p.x))) * pow(max(0.0, 1.0 - abs(p.x) / 0.78), 1.7);
+
+    // Delicate diagonal secondary rays gently breathing
+    float ang = sin(uTime * 0.35) * 0.03;
+    float ca = cos(ang), sa = sin(ang);
+    vec2 rp = vec2(p.x * ca - p.y * sa, p.x * sa + p.y * ca);
+    vec2 diag = vec2(rp.x * 0.7071 - rp.y * 0.7071, rp.x * 0.7071 + rp.y * 0.7071);
+    float d1 = exp(-abs(diag.y) * 90.0) * pow(max(0.0, 1.0 - abs(diag.x) / 0.42), 2.0);
+    float d2 = exp(-abs(diag.x) * 90.0) * pow(max(0.0, 1.0 - abs(diag.y) / 0.42), 2.0);
+
+    float rays = (sVert * 1.05 + sHorz * 0.92) * (0.85 + uPulse * 0.25) + (d1 + d2) * (0.48 + uPulse * 0.2);
+
+    vec3 gold = vec3(1.0, 0.87, 0.58);
+    vec3 ivory = vec3(1.0, 0.99, 0.95);
+    vec3 col = gold * (inner * 0.85 + halo + ring * 1.05) + ivory * (core * 1.55 + rays * 0.92);
+    float alpha = clamp(core * 1.2 + inner * 0.72 + halo * 0.55 + ring + rays * 0.85, 0.0, 1.0);
+    gl_FragColor = vec4(col, alpha);
+  }
+`;
+
+// 5. Simple lines (Heart whisper constellation + Shooting stars)
+const LINE_VS = `
+  attribute vec3 aPos;
+  attribute float aAlpha;
+  uniform mat4 uVP;
+  varying float vAlpha;
+  void main() {
+    gl_Position = uVP * vec4(aPos, 1.0);
+    vAlpha = aAlpha;
+  }
+`;
+
+const LINE_FS = `
+  precision mediump float;
+  varying float vAlpha;
+  uniform vec3 uColor;
+  uniform float uOpacity;
+  void main() {
+    gl_FragColor = vec4(uColor, vAlpha * uOpacity);
+  }
+`;
+
+export class SkyEngine {
+  constructor(canvas, items, callbacks = {}) {
+    this.canvas = canvas;
+    this.items = items;
+    this.count = items.length;
+    this.callbacks = callbacks;
+
+    this.layout = buildStarLayout(items);
+    this.width = window.innerWidth;
+    this.height = window.innerHeight;
+    this.dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+    // Full-sky wide default vs deep Heart core
+    this.introMode = true;
+    this.defaultRadius = this._computeDefaultRadius();
+    this.heartRadius = this._computeHeartRadius();
+    this.minRadius = 7.5;
+    this.maxRadius = 185.0;
+
+    this.cam = {
+      theta: 0.16,
+      phi: 1.5,
+      radius: this.defaultRadius * 1.08,
+      tx: 0, ty: 1.2, tz: 0,
+    };
+    this.goal = {
+      theta: 0.0,
+      phi: 1.49,
+      radius: this.defaultRadius,
+      tx: 0, ty: 1.2, tz: 0,
+    };
+    this.velTheta = 0;
+    this.velPhi = 0;
+    this.autoRotate = true;
+
+    this.mouseParallaxX = 0;
+    this.mouseParallaxY = 0;
+
+    // Hover / selection / filter
+    this.hoverIdx = -1;
+    this.selectIdx = -1;
+    this.northHovered = false;
+    this.northSelected = false;
+    this.activeYear = 0; // 0 = All
+
+    // Projection cache
+    this.projMat = new Float32Array(16);
+    this.viewMat = new Float32Array(16);
+    this.vpMat = new Float32Array(16);
+    this.basis = { rx: 1, ry: 0, rz: 0, ux: 0, uy: 1, uz: 0, fx: 0, fy: 0, fz: -1 };
+
+    // Interaction state
+    this.pointers = new Map();
+    this.isDragging = false;
+    this.dragMoved = 0;
+    this.lastTapTime = 0;
+    this.lastTapX = 0;
+    this.lastTapY = 0;
+    this.lastPinchDist = 0;
+    this.lastHoverPos = null;
+    this.touchDevice = false;
+
+    // Shooting stars
+    this.shooters = [];
+    this.nextShootAt = 2.4;
+    this.shootVerts = new Float32Array(2 * 3);
+    this.shootAlphas = new Float32Array([0.0, 0.9]);
+
+    this.rafId = 0;
+    this.fallbackTimer = 0;
+    this.lastFrameTime = performance.now();
+    this.lastRafAt = this.lastFrameTime;
+    this.elapsed = 0;
+    this.lastDepthReported = -1;
+
+    // Choose WebGL when available & healthy, otherwise seamless Canvas 2D fallback
+    this.mode = "none";
+    this.gl = null;
+    this.c2d = null;
+    this._initRenderer();
+    this._bindEvents();
+    this.resize();
+    this._loop = this._loop.bind(this);
+    this._stepFrame(performance.now(), false);
+    this.rafId = requestAnimationFrame(this._loop);
+    // Safety net for WebViews where VSYNC/rAF is temporarily throttled:
+    // yields immediately whenever native requestAnimationFrame ticks.
+    this.fallbackTimer = setInterval(() => {
+      if (performance.now() - this.lastRafAt > 180) {
+        this._stepFrame(performance.now(), false);
+      }
+    }, 33);
+  }
+
+  _computeDefaultRadius() {
+    const aspect = Math.max(0.45, window.innerWidth / Math.max(1, window.innerHeight));
+    return aspect < 0.72 ? 156 : aspect < 1.05 ? 142 : 132;
+  }
+
+  _computeHeartRadius() {
+    const aspect = Math.max(0.45, window.innerWidth / Math.max(1, window.innerHeight));
+    return aspect < 0.72 ? 26.5 : aspect < 1.05 ? 23.0 : 20.5;
+  }
+
+  _initRenderer() {
+    try {
+      const opts = { antialias: true, alpha: false, powerPreference: "default" };
+      const gl =
+        this.canvas.getContext("webgl", opts) ||
+        this.canvas.getContext("experimental-webgl", opts);
+      if (gl && !gl.isContextLost()) {
+        this.gl = gl;
+        this._initGL();
+        this.mode = "webgl";
+        return;
+      }
+    } catch {
+      // fall through cleanly to Canvas 2D
+    }
+    this._switchToCanvas2D();
+  }
+
+  _switchToCanvas2D() {
+    this.gl = null;
+    if (this.mode === "webgl") {
+      const fresh = this.canvas.cloneNode(false);
+      this.canvas.parentNode.replaceChild(fresh, this.canvas);
+      this.canvas = fresh;
+      this._rebindCanvasEvents();
+    }
+    // Probe once whether the default GPU 2D backing store paints pixels cleanly;
+    // if a WebView GPU compositor is black-screening, fall back to software-backed 2D.
+    let useSoftware = false;
+    try {
+      const probe = document.createElement("canvas");
+      probe.width = 128;
+      probe.height = 128;
+      const pctx = probe.getContext("2d");
+      pctx.fillStyle = "#123456";
+      pctx.fillRect(0, 0, 128, 128);
+      const px = pctx.getImageData(64, 64, 1, 1).data;
+      if (px[3] === 0) useSoftware = true;
+    } catch {
+      useSoftware = false;
+    }
+    this.c2d = new Canvas2DBackend(this.canvas, this.layout, this.count, useSoftware);
+    this.mode = "canvas2d";
+    this.resize();
+  }
+
+  _initGL() {
+    const gl = this.gl;
+    this.progNebula = createProgram(gl, NEBULA_VS, NEBULA_FS);
+    this.progBg = createProgram(gl, BG_STAR_VS, BG_STAR_FS);
+    this.progStars = createProgram(gl, STAR_VS, STAR_FS);
+    this.progNorth = createProgram(gl, NORTH_VS, NORTH_FS);
+    this.progLine = createProgram(gl, LINE_VS, LINE_FS);
+
+    this.uNeb = {
+      aPos: gl.getAttribLocation(this.progNebula, "aPos"),
+      uTime: gl.getUniformLocation(this.progNebula, "uTime"),
+      uAspect: gl.getUniformLocation(this.progNebula, "uAspect"),
+      uTanHalfFov: gl.getUniformLocation(this.progNebula, "uTanHalfFov"),
+      uHeartReveal: gl.getUniformLocation(this.progNebula, "uHeartReveal"),
+      uCamRight: gl.getUniformLocation(this.progNebula, "uCamRight"),
+      uCamUp: gl.getUniformLocation(this.progNebula, "uCamUp"),
+      uCamFwd: gl.getUniformLocation(this.progNebula, "uCamFwd"),
+    };
+
+    this.uBg = {
+      aPos: gl.getAttribLocation(this.progBg, "aPos"),
+      aColor: gl.getAttribLocation(this.progBg, "aColor"),
+      aSize: gl.getAttribLocation(this.progBg, "aSize"),
+      aPhase: gl.getAttribLocation(this.progBg, "aPhase"),
+      uVP: gl.getUniformLocation(this.progBg, "uVP"),
+      uTime: gl.getUniformLocation(this.progBg, "uTime"),
+      uDpr: gl.getUniformLocation(this.progBg, "uDpr"),
+    };
+
+    this.uStar = {
+      aPos: gl.getAttribLocation(this.progStars, "aPos"),
+      aColor: gl.getAttribLocation(this.progStars, "aColor"),
+      aSize: gl.getAttribLocation(this.progStars, "aSize"),
+      aPhase: gl.getAttribLocation(this.progStars, "aPhase"),
+      aGroup: gl.getAttribLocation(this.progStars, "aGroup"),
+      aYear: gl.getAttribLocation(this.progStars, "aYear"),
+      aIndex: gl.getAttribLocation(this.progStars, "aIndex"),
+      uVP: gl.getUniformLocation(this.progStars, "uVP"),
+      uTime: gl.getUniformLocation(this.progStars, "uTime"),
+      uDpr: gl.getUniformLocation(this.progStars, "uDpr"),
+      uHeight: gl.getUniformLocation(this.progStars, "uHeight"),
+      uHoverIdx: gl.getUniformLocation(this.progStars, "uHoverIdx"),
+      uSelectIdx: gl.getUniformLocation(this.progStars, "uSelectIdx"),
+      uHeartReveal: gl.getUniformLocation(this.progStars, "uHeartReveal"),
+      uActiveYear: gl.getUniformLocation(this.progStars, "uActiveYear"),
+    };
+
+    this.uNorth = {
+      aCorner: gl.getAttribLocation(this.progNorth, "aCorner"),
+      uVP: gl.getUniformLocation(this.progNorth, "uVP"),
+      uCenter: gl.getUniformLocation(this.progNorth, "uCenter"),
+      uRight: gl.getUniformLocation(this.progNorth, "uRight"),
+      uUp: gl.getUniformLocation(this.progNorth, "uUp"),
+      uSizeWorld: gl.getUniformLocation(this.progNorth, "uSizeWorld"),
+      uTime: gl.getUniformLocation(this.progNorth, "uTime"),
+      uPulse: gl.getUniformLocation(this.progNorth, "uPulse"),
+    };
+
+    this.uLine = {
+      aPos: gl.getAttribLocation(this.progLine, "aPos"),
+      aAlpha: gl.getAttribLocation(this.progLine, "aAlpha"),
+      uVP: gl.getUniformLocation(this.progLine, "uVP"),
+      uColor: gl.getUniformLocation(this.progLine, "uColor"),
+      uOpacity: gl.getUniformLocation(this.progLine, "uOpacity"),
+    };
+
+    const L = this.layout;
+    this.bufQuad = this._makeBuffer(new Float32Array([-1, -1, 3, -1, -1, 3]));
+    this.bufNorthQuad = this._makeBuffer(new Float32Array([-1, -1, 1, -1, -1, 1, 1, -1, 1, 1, -1, 1]));
+
+    this.bufBgPos = this._makeBuffer(L.bgPositions);
+    this.bufBgCol = this._makeBuffer(L.bgColors);
+    this.bufBgSize = this._makeBuffer(L.bgSizes);
+    this.bufBgPhase = this._makeBuffer(L.bgPhases);
+
+    const indices = new Float32Array(this.count);
+    for (let i = 0; i < this.count; i++) indices[i] = i;
+    this.bufPos = this._makeBuffer(L.positions);
+    this.bufCol = this._makeBuffer(L.colors);
+    this.bufSize = this._makeBuffer(L.sizes);
+    this.bufPhase = this._makeBuffer(L.phases);
+    this.bufGroup = this._makeBuffer(L.groups);
+    this.bufYear = this._makeBuffer(L.years);
+    this.bufIndex = this._makeBuffer(indices);
+
+    this.bufHeartLines = this._makeBuffer(L.heartLineVerts);
+    const hlAlpha = new Float32Array(L.heartLineCount);
+    hlAlpha.fill(1.0);
+    this.bufHeartLineAlpha = this._makeBuffer(hlAlpha);
+
+    this.bufShootPos = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.bufShootPos);
+    gl.bufferData(gl.ARRAY_BUFFER, this.shootVerts, gl.DYNAMIC_DRAW);
+    this.bufShootAlpha = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.bufShootAlpha);
+    gl.bufferData(gl.ARRAY_BUFFER, this.shootAlphas, gl.DYNAMIC_DRAW);
+
+    gl.disable(gl.DEPTH_TEST);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
+  }
+
+  _makeBuffer(data) {
+    const gl = this.gl;
+    const b = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, b);
+    gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+    return b;
+  }
+
+  _bindAttrib(buf, loc, size) {
+    if (loc < 0) return;
+    const gl = this.gl;
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.enableVertexAttribArray(loc);
+    gl.vertexAttribPointer(loc, size, gl.FLOAT, false, 0, 0);
+  }
+
+  resize() {
+    this.width = window.innerWidth;
+    this.height = window.innerHeight;
+    const rawDpr = Math.min(window.devicePixelRatio || 1, 2);
+    const maxPixels = 1920 * 1080 * 0.95;
+    const rawPixels = this.width * this.height * rawDpr * rawDpr;
+    this.dpr = rawPixels > maxPixels
+      ? Math.max(0.75, Math.sqrt(maxPixels / Math.max(1, this.width * this.height)))
+      : rawDpr;
+
+    this.defaultRadius = this._computeDefaultRadius();
+    this.heartRadius = this._computeHeartRadius();
+    if (this.introMode) {
+      this.goal.radius = this.defaultRadius;
+    }
+
+    if (this.mode === "webgl" && this.gl) {
+      this.canvas.width = Math.max(1, Math.floor(this.width * this.dpr));
+      this.canvas.height = Math.max(1, Math.floor(this.height * this.dpr));
+      this.canvas.style.width = `${this.width}px`;
+      this.canvas.style.height = `${this.height}px`;
+      this.gl.viewport(0, 0, this.canvas.width, this.canvas.height);
+    } else if (this.mode === "canvas2d" && this.c2d) {
+      this.c2d.resize(this.width, this.height, this.dpr);
+    }
+  }
+
+  enterSky() {
+    this.introMode = false;
+    this.autoRotate = false;
+    this.goal.theta = 0.0;
+    this.goal.phi = 1.49;
+    this.goal.radius = this.defaultRadius;
+    this.goal.tx = 0;
+    this.goal.ty = 1.2;
+    this.goal.tz = 0;
+  }
+
+  resetView() {
+    this.goal.theta = 0.0;
+    this.goal.phi = 1.49;
+    this.goal.radius = this.defaultRadius;
+    this.goal.tx = 0;
+    this.goal.ty = 1.2;
+    this.goal.tz = 0;
+    this.velTheta = 0;
+    this.velPhi = 0;
+  }
+
+  diveToHeart() {
+    this.autoRotate = false;
+    this.goal.theta = 0.0;
+    this.goal.phi = 1.52;
+    this.goal.radius = this.heartRadius;
+    this.goal.tx = 0;
+    this.goal.ty = 2.1;
+    this.goal.tz = 0;
+    this.velTheta = 0;
+    this.velPhi = 0;
+  }
+
+  isNearHeart() {
+    return this.goal.radius <= this.heartRadius + 14;
+  }
+
+  getDepthProgress() {
+    return clamp(
+      1.0 - (this.cam.radius - this.heartRadius) / Math.max(1, this.defaultRadius - this.heartRadius),
+      0,
+      1
+    );
+  }
+
+  setDepthProgress(p) {
+    const t = clamp(p, 0, 1);
+    this.autoRotate = false;
+    this.goal.radius = this.defaultRadius + (this.heartRadius - this.defaultRadius) * t;
+    if (t > 0.65) {
+      this.goal.tx = 0;
+      this.goal.ty = 1.2;
+      this.goal.tz = 0;
+    }
+  }
+
+  setYearFilter(year) {
+    this.activeYear = year || 0;
+  }
+
+  flyToStar(index, targetRadius = 24) {
+    if (index < 0 || index >= this.count) return;
+    const i3 = index * 3;
+    const p = this.layout.positions;
+    this.autoRotate = false;
+    this.goal.tx = p[i3];
+    this.goal.ty = p[i3 + 1];
+    this.goal.tz = p[i3 + 2];
+    this.goal.radius = Math.min(this.cam.radius, Math.max(targetRadius, this.minRadius + 6));
+    this.velTheta = 0;
+    this.velPhi = 0;
+  }
+
+  flyToNorthStar() {
+    const ns = this.layout.northStar;
+    this.autoRotate = false;
+    this.goal.tx = ns.x;
+    this.goal.ty = ns.y;
+    this.goal.tz = ns.z;
+    this.goal.radius = Math.min(this.cam.radius, 34);
+    this.velTheta = 0;
+    this.velPhi = 0;
+  }
+
+  setHoverState(idx, isNorth = false) {
+    this.hoverIdx = idx;
+    this.northHovered = isNorth;
+    this.canvas.classList.toggle("is-hovering", idx >= 0 || isNorth);
+  }
+
+  setSelectState(idx, isNorth = false) {
+    this.selectIdx = idx;
+    this.northSelected = isNorth;
+  }
+
+  projectPoint(wx, wy, wz) {
+    const m = this.vpMat;
+    const cx = m[0] * wx + m[4] * wy + m[8] * wz + m[12];
+    const cy = m[1] * wx + m[5] * wy + m[9] * wz + m[13];
+    const cw = m[3] * wx + m[7] * wy + m[11] * wz + m[15];
+    if (cw <= 0.1) return null;
+    return {
+      x: (cx / cw * 0.5 + 0.5) * this.width,
+      y: (1.0 - (cy / cw * 0.5 + 0.5)) * this.height,
+      w: cw,
+    };
+  }
+
+  projectStar(index) {
+    if (index < 0 || index >= this.count) return null;
+    const i3 = index * 3;
+    const p = this.layout.positions;
+    return this.projectPoint(p[i3], p[i3 + 1], p[i3 + 2]);
+  }
+
+  projectNorthStar() {
+    const ns = this.layout.northStar;
+    return this.projectPoint(ns.x, ns.y, ns.z);
+  }
+
+  /**
+   * Returns screen-visible stars sorted nearest center first (for fast idle thumbnail pre-warming).
+   */
+  getVisiblePriorityIndices(limit = 48) {
+    const pos = this.layout.positions;
+    const yrs = this.layout.years;
+    const m = this.vpMat;
+    const w = this.width, h = this.height;
+    const cx0 = w * 0.5, cy0 = h * 0.5;
+    const out = [];
+    for (let i = 0; i < this.count; i++) {
+      if (this.activeYear && yrs[i] !== this.activeYear) continue;
+      const i3 = i * 3;
+      const wx = pos[i3], wy = pos[i3 + 1], wz = pos[i3 + 2];
+      const cw = m[3] * wx + m[7] * wy + m[11] * wz + m[15];
+      if (cw <= 1.0) continue;
+      const px = ((m[0] * wx + m[4] * wy + m[8] * wz + m[12]) / cw * 0.5 + 0.5) * w;
+      const py = (1.0 - ((m[1] * wx + m[5] * wy + m[9] * wz + m[13]) / cw * 0.5 + 0.5)) * h;
+      if (px < 0 || px > w || py < 0 || py > h) continue;
+      const d = Math.hypot(px - cx0, py - cy0) + cw * 0.25;
+      out.push({ i, d });
+    }
+    out.sort((a, b) => a.d - b.d);
+    return out.slice(0, limit).map((x) => x.i);
+  }
+
+  /**
+   * Generous magnetic picking respecting year filter.
+   */
+  pickAt(sx, sy, maxDistPx = 36) {
+    const nsProj = this.projectNorthStar();
+    let bestScore = Infinity;
+    let bestHit = null;
+
+    if (nsProj) {
+      const nd = Math.hypot(nsProj.x - sx, nsProj.y - sy);
+      if (nd <= maxDistPx + 14) {
+        bestScore = nd * 0.68;
+        bestHit = { type: "north", index: -1, x: nsProj.x, y: nsProj.y, dist: nd };
+      }
+    }
+
+    const pos = this.layout.positions;
+    const yrs = this.layout.years;
+    const m = this.vpMat;
+    const w = this.width;
+    const h = this.height;
+    const maxD2 = maxDistPx * maxDistPx;
+
+    for (let i = 0; i < this.count; i++) {
+      if (this.activeYear && yrs[i] !== this.activeYear) continue;
+      const i3 = i * 3;
+      const wx = pos[i3], wy = pos[i3 + 1], wz = pos[i3 + 2];
+      const cw = m[3] * wx + m[7] * wy + m[11] * wz + m[15];
+      if (cw <= 0.6) continue;
+      const px = ((m[0] * wx + m[4] * wy + m[8] * wz + m[12]) / cw * 0.5 + 0.5) * w;
+      const py = (1.0 - ((m[1] * wx + m[5] * wy + m[9] * wz + m[13]) / cw * 0.5 + 0.5)) * h;
+      const dx = px - sx;
+      const dy = py - sy;
+      const d2 = dx * dx + dy * dy;
+      if (d2 > maxD2) continue;
+      const d = Math.sqrt(d2);
+      const score = d + cw * 0.028;
+      if (score < bestScore) {
+        bestScore = score;
+        bestHit = { type: "star", index: i, x: px, y: py, dist: d };
+      }
+    }
+
+    return bestHit;
+  }
+
+  findNearestNeighbors(index, k = 3) {
+    const pos = this.layout.positions;
+    const ox = pos[index * 3], oy = pos[index * 3 + 1], oz = pos[index * 3 + 2];
+    const best = [];
+    for (let i = 0; i < this.count; i++) {
+      if (i === index) continue;
+      const i3 = i * 3;
+      const dx = pos[i3] - ox;
+      const dy = pos[i3 + 1] - oy;
+      const dz = pos[i3 + 2] - oz;
+      const d2 = dx * dx + dy * dy + dz * dz;
+      if (best.length < k || d2 < best[best.length - 1].d2) {
+        best.push({ i, d2 });
+        best.sort((a, b) => a.d2 - b.d2);
+        if (best.length > k) best.pop();
+      }
+    }
+    return best.map((x) => x.i);
+  }
+
+  // ---------- Input Events ----------
+  _bindEvents() {
+    this._onResize = () => this.resize();
+    window.addEventListener("resize", this._onResize);
+
+    this._onContextLost = (e) => {
+      e.preventDefault();
+      this._switchToCanvas2D();
+    };
+
+    this._onPointerDown = (e) => {
+      if (this.introMode) return;
+      this.touchDevice = e.pointerType === "touch";
+      try {
+        this.canvas.setPointerCapture(e.pointerId);
+      } catch { /* ignore */ }
+      this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+      if (this.pointers.size === 1) {
+        this.isDragging = true;
+        this.dragMoved = 0;
+        this.canvas.classList.add("is-dragging");
+      } else if (this.pointers.size === 2) {
+        const pts = [...this.pointers.values()];
+        this.lastPinchDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+      }
+      this.autoRotate = false;
+      this.callbacks.onInteract?.();
+    };
+
+    this._onPointerMove = (e) => {
+      if (this.introMode) return;
+      this.mouseParallaxX = (e.clientX / Math.max(1, this.width)) * 2 - 1;
+      this.mouseParallaxY = (e.clientY / Math.max(1, this.height)) * 2 - 1;
+
+      if (this.pointers.has(e.pointerId)) {
+        const prev = this.pointers.get(e.pointerId);
+        const dx = e.clientX - prev.x;
+        const dy = e.clientY - prev.y;
+        this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+        if (this.pointers.size === 1) {
+          this.dragMoved += Math.hypot(dx, dy);
+          const sens = e.pointerType === "touch" ? 0.0058 : 0.0044;
+          this.goal.theta -= dx * sens;
+          this.goal.phi = clamp(this.goal.phi - dy * sens, 0.22, Math.PI - 0.22);
+          this.velTheta = -dx * sens * 0.52;
+          this.velPhi = -dy * sens * 0.52;
+
+          if (this.dragMoved > 6) {
+            this.callbacks.onHover?.(null, e.clientX, e.clientY);
+          }
+        } else if (this.pointers.size === 2) {
+          const pts = [...this.pointers.values()];
+          const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+          if (this.lastPinchDist > 0) {
+            const ratio = this.lastPinchDist / Math.max(1, dist);
+            this.goal.radius = clamp(this.goal.radius * Math.pow(ratio, 1.25), this.minRadius, this.maxRadius);
+          }
+          this.lastPinchDist = dist;
+          this.dragMoved += 20;
+        }
+        return;
+      }
+
+      if (e.pointerType !== "touch") {
+        this.lastHoverPos = { x: e.clientX, y: e.clientY };
+        const hit = this.pickAt(e.clientX, e.clientY, 34);
+        this.callbacks.onHover?.(hit, e.clientX, e.clientY);
+      }
+    };
+
+    this._onPointerUp = (e) => {
+      if (!this.pointers.has(e.pointerId)) return;
+      this.pointers.delete(e.pointerId);
+      try {
+        this.canvas.releasePointerCapture(e.pointerId);
+      } catch { /* ignore */ }
+
+      if (this.pointers.size === 0) {
+        this.isDragging = false;
+        this.canvas.classList.remove("is-dragging");
+        this.lastPinchDist = 0;
+
+        if (!this.introMode && this.dragMoved < 9) {
+          const radius = e.pointerType === "touch" ? 44 : 34;
+          const hit = this.pickAt(e.clientX, e.clientY, radius);
+          if (hit) {
+            this.callbacks.onClick?.(hit, e.pointerType === "touch");
+          } else {
+            const now = performance.now();
+            if (
+              now - this.lastTapTime < 310 &&
+              Math.hypot(e.clientX - this.lastTapX, e.clientY - this.lastTapY) < 42
+            ) {
+              this.resetView();
+              this.lastTapTime = 0;
+            } else {
+              this.lastTapTime = now;
+              this.lastTapX = e.clientX;
+              this.lastTapY = e.clientY;
+              this.callbacks.onEmptyClick?.();
+            }
+          }
+        }
+      }
+    };
+
+    this._onPointerLeave = () => {
+      if (!this.isDragging) {
+        this.lastHoverPos = null;
+        this.callbacks.onHover?.(null, 0, 0);
+      }
+    };
+
+    this._onWheel = (e) => {
+      if (this.introMode) return;
+      e.preventDefault();
+      this.autoRotate = false;
+      const factor = Math.exp(e.deltaY * 0.00125);
+      this.goal.radius = clamp(this.goal.radius * factor, this.minRadius, this.maxRadius);
+      // Gently pull focus back toward the Heart of the galaxy as you zoom deep in
+      if (e.deltaY < 0 && this.goal.radius < 78) {
+        const pull = 0.08;
+        this.goal.tx += (0 - this.goal.tx) * pull;
+        this.goal.ty += (1.2 - this.goal.ty) * pull;
+        this.goal.tz += (0 - this.goal.tz) * pull;
+      }
+      this.callbacks.onInteract?.();
+    };
+
+    this._rebindCanvasEvents();
+  }
+
+  _rebindCanvasEvents() {
+    const c = this.canvas;
+    c.addEventListener("webglcontextlost", this._onContextLost);
+    c.addEventListener("pointerdown", this._onPointerDown);
+    c.addEventListener("pointermove", this._onPointerMove);
+    c.addEventListener("pointerup", this._onPointerUp);
+    c.addEventListener("pointercancel", this._onPointerUp);
+    c.addEventListener("pointerleave", this._onPointerLeave);
+    c.addEventListener("wheel", this._onWheel, { passive: false });
+  }
+
+  destroy() {
+    cancelAnimationFrame(this.rafId);
+    clearInterval(this.fallbackTimer);
+    window.removeEventListener("resize", this._onResize);
+    const c = this.canvas;
+    c.removeEventListener("webglcontextlost", this._onContextLost);
+    c.removeEventListener("pointerdown", this._onPointerDown);
+    c.removeEventListener("pointermove", this._onPointerMove);
+    c.removeEventListener("pointerup", this._onPointerUp);
+    c.removeEventListener("pointercancel", this._onPointerUp);
+    c.removeEventListener("pointerleave", this._onPointerLeave);
+    c.removeEventListener("wheel", this._onWheel);
+  }
+
+  _spawnShooter() {
+    const angle = -0.32 - Math.random() * 0.42;
+    const x = (Math.random() - 0.5) * 145;
+    const y = 36 + Math.random() * 44;
+    const z = -28 - Math.random() * 90;
+    const speed = 72 + Math.random() * 48;
+    this.shooters.push({
+      x, y, z,
+      vx: Math.cos(angle) * speed * (Math.random() < 0.5 ? 1 : -1),
+      vy: Math.sin(angle) * speed * 0.85,
+      vz: (Math.random() - 0.5) * 16,
+      age: 0,
+      life: 0.72 + Math.random() * 0.48,
+      tail: 14 + Math.random() * 12,
+    });
+  }
+
+  _loop(now) {
+    this.lastRafAt = now;
+    this._stepFrame(now, true);
+    this.rafId = requestAnimationFrame(this._loop);
+  }
+
+  _stepFrame(now, fromRaf) {
+    void fromRaf;
+    const dt = Math.min(0.05, Math.max(0.001, (now - this.lastFrameTime) * 0.001));
+    this.lastFrameTime = now;
+    this.elapsed += dt;
+
+    if (this.autoRotate) {
+      this.goal.theta = Math.sin(this.elapsed * 0.14) * 0.24;
+      this.goal.phi = 1.46 + Math.cos(this.elapsed * 0.1) * 0.04;
+    } else if (!this.isDragging) {
+      this.goal.theta += this.velTheta;
+      this.goal.phi = clamp(this.goal.phi + this.velPhi, 0.22, Math.PI - 0.22);
+      const decay = Math.pow(0.9, dt * 60);
+      this.velTheta *= decay;
+      this.velPhi *= decay;
+      if (Math.abs(this.velTheta) < 1e-5) this.velTheta = 0;
+      if (Math.abs(this.velPhi) < 1e-5) this.velPhi = 0;
+    }
+
+    const damp = 1.0 - Math.pow(0.0016, dt);
+    this.cam.theta += (this.goal.theta - this.cam.theta) * damp;
+    this.cam.phi += (this.goal.phi - this.cam.phi) * damp;
+    this.cam.radius += (this.goal.radius - this.cam.radius) * damp;
+    this.cam.tx += (this.goal.tx - this.cam.tx) * damp;
+    this.cam.ty += (this.goal.ty - this.cam.ty) * damp;
+    this.cam.tz += (this.goal.tz - this.cam.tz) * damp;
+
+    // Gentle drift parallax
+    const pAmp = this.introMode ? 0.032 : 0.018;
+    const effTheta = this.cam.theta + this.mouseParallaxX * pAmp;
+    const effPhi = clamp(this.cam.phi + this.mouseParallaxY * pAmp * 0.65, 0.18, Math.PI - 0.18);
+
+    const sinPhi = Math.sin(effPhi);
+    const ex = this.cam.tx + this.cam.radius * sinPhi * Math.sin(effTheta);
+    const ey = this.cam.ty + this.cam.radius * Math.cos(effPhi);
+    const ez = this.cam.tz + this.cam.radius * sinPhi * Math.cos(effTheta);
+
+    const fov = 50 * (Math.PI / 180);
+    const aspect = this.width / Math.max(1, this.height);
+    mat4Perspective(this.projMat, fov, aspect, 0.5, 920);
+    mat4LookAt(this.viewMat, ex, ey, ez, this.cam.tx, this.cam.ty, this.cam.tz, this.basis);
+    mat4Multiply(this.vpMat, this.projMat, this.viewMat);
+
+    // Heart blooms magically when zooming deep into the center of the sky!
+    const distFromOrigin = Math.hypot(ex, ey, ez);
+    const heartReveal = 1.0 - smoothstep(this.heartRadius * 1.12, 62.0, distFromOrigin);
+
+    // Update shooting stars
+    if (this.elapsed >= this.nextShootAt) {
+      this._spawnShooter();
+      this.nextShootAt = this.elapsed + 4.2 + Math.random() * 4.8;
+    }
+    for (let i = this.shooters.length - 1; i >= 0; i--) {
+      const s = this.shooters[i];
+      s.age += dt;
+      if (s.age >= s.life) {
+        this.shooters.splice(i, 1);
+      } else {
+        s.x += s.vx * dt;
+        s.y += s.vy * dt;
+        s.z += s.vz * dt;
+      }
+    }
+
+    if (this.mode === "webgl" && this.gl) {
+      this._renderWebGL(fov, aspect, heartReveal, distFromOrigin);
+    } else if (this.c2d) {
+      this.c2d.render({
+        time: this.elapsed,
+        vpMat: this.vpMat,
+        heartReveal,
+        activeYear: this.activeYear,
+        hoverIdx: this.hoverIdx,
+        selectIdx: this.selectIdx,
+        northHovered: this.northHovered,
+        northSelected: this.northSelected,
+        shooters: this.shooters,
+      });
+    }
+
+    const depth = this.getDepthProgress();
+    if (Math.abs(depth - this.lastDepthReported) > 0.008) {
+      this.lastDepthReported = depth;
+      this.callbacks.onDepthChange?.(depth, heartReveal);
+    }
+
+    this.callbacks.onFrame?.();
+
+    if (
+      !this.introMode &&
+      !this.isDragging &&
+      !this.touchDevice &&
+      this.lastHoverPos &&
+      (Math.abs(this.velTheta) + Math.abs(this.velPhi)) > 0.0004
+    ) {
+      const hit = this.pickAt(this.lastHoverPos.x, this.lastHoverPos.y, 34);
+      this.callbacks.onHover?.(hit, this.lastHoverPos.x, this.lastHoverPos.y);
+    }
+  }
+
+  _renderWebGL(fov, aspect, heartReveal) {
+    const gl = this.gl;
+    if (gl.isContextLost()) {
+      this._switchToCanvas2D();
+      return;
+    }
+    const t = this.elapsed;
+
+    // 1. Deep-space procedural nebula
+    gl.disable(gl.BLEND);
+    gl.useProgram(this.progNebula);
+    this._bindAttrib(this.bufQuad, this.uNeb.aPos, 2);
+    gl.uniform1f(this.uNeb.uTime, t);
+    gl.uniform1f(this.uNeb.uAspect, aspect);
+    gl.uniform1f(this.uNeb.uTanHalfFov, Math.tan(fov * 0.5));
+    gl.uniform1f(this.uNeb.uHeartReveal, heartReveal);
+    gl.uniform3f(this.uNeb.uCamRight, this.basis.rx, this.basis.ry, this.basis.rz);
+    gl.uniform3f(this.uNeb.uCamUp, this.basis.ux, this.basis.uy, this.basis.uz);
+    gl.uniform3f(this.uNeb.uCamFwd, this.basis.fx, this.basis.fy, this.basis.fz);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
+
+    // 2. Distant background Milky Way dust stars
+    gl.useProgram(this.progBg);
+    this._bindAttrib(this.bufBgPos, this.uBg.aPos, 3);
+    this._bindAttrib(this.bufBgCol, this.uBg.aColor, 3);
+    this._bindAttrib(this.bufBgSize, this.uBg.aSize, 1);
+    this._bindAttrib(this.bufBgPhase, this.uBg.aPhase, 1);
+    gl.uniformMatrix4fv(this.uBg.uVP, false, this.vpMat);
+    gl.uniform1f(this.uBg.uTime, t);
+    gl.uniform1f(this.uBg.uDpr, this.dpr);
+    gl.drawArrays(gl.POINTS, 0, this.layout.bgCount);
+
+    // 3. Whisper constellation lines inside the hidden Heart (fade in only when zoomed deep)
+    if (heartReveal > 0.03) {
+      gl.useProgram(this.progLine);
+      this._bindAttrib(this.bufHeartLines, this.uLine.aPos, 3);
+      this._bindAttrib(this.bufHeartLineAlpha, this.uLine.aAlpha, 1);
+      gl.uniformMatrix4fv(this.uLine.uVP, false, this.vpMat);
+      gl.uniform3f(this.uLine.uColor, 1.0, 0.81, 0.72);
+      gl.uniform1f(this.uLine.uOpacity, heartReveal * 0.2);
+      gl.drawArrays(gl.LINES, 0, this.layout.heartLineCount);
+    }
+
+    // 4. All 1,405 interactive photo stars in ONE draw call
+    gl.useProgram(this.progStars);
+    this._bindAttrib(this.bufPos, this.uStar.aPos, 3);
+    this._bindAttrib(this.bufCol, this.uStar.aColor, 3);
+    this._bindAttrib(this.bufSize, this.uStar.aSize, 1);
+    this._bindAttrib(this.bufPhase, this.uStar.aPhase, 1);
+    this._bindAttrib(this.bufGroup, this.uStar.aGroup, 1);
+    this._bindAttrib(this.bufYear, this.uStar.aYear, 1);
+    this._bindAttrib(this.bufIndex, this.uStar.aIndex, 1);
+    gl.uniformMatrix4fv(this.uStar.uVP, false, this.vpMat);
+    gl.uniform1f(this.uStar.uTime, t);
+    gl.uniform1f(this.uStar.uDpr, this.dpr);
+    gl.uniform1f(this.uStar.uHeight, this.height * this.dpr);
+    gl.uniform1f(this.uStar.uHoverIdx, this.hoverIdx);
+    gl.uniform1f(this.uStar.uSelectIdx, this.selectIdx);
+    gl.uniform1f(this.uStar.uHeartReveal, heartReveal);
+    gl.uniform1f(this.uStar.uActiveYear, this.activeYear);
+    gl.drawArrays(gl.POINTS, 0, this.count);
+
+    // 5. Crisp camera-facing Billboard Quad for the Golden North Star
+    const ns = this.layout.northStar;
+    const northProj = this.projectNorthStar();
+    const nDist = northProj ? northProj.w : this.cam.radius;
+    const northPulse = (this.northHovered || this.northSelected)
+      ? 1.0
+      : 0.35 + 0.3 * Math.sin(t * 2.0);
+    // Keep North Star an elegant, unmistakable beacon across both wide sky and zoomed heart
+    const worldSize = clamp(nDist * 0.072, 1.45, 9.5) * (0.94 + northPulse * 0.14);
+
+    gl.useProgram(this.progNorth);
+    this._bindAttrib(this.bufNorthQuad, this.uNorth.aCorner, 2);
+    gl.uniformMatrix4fv(this.uNorth.uVP, false, this.vpMat);
+    gl.uniform3f(this.uNorth.uCenter, ns.x, ns.y, ns.z);
+    gl.uniform3f(this.uNorth.uRight, this.basis.rx, this.basis.ry, this.basis.rz);
+    gl.uniform3f(this.uNorth.uUp, this.basis.ux, this.basis.uy, this.basis.uz);
+    gl.uniform1f(this.uNorth.uSizeWorld, worldSize);
+    gl.uniform1f(this.uNorth.uTime, t);
+    gl.uniform1f(this.uNorth.uPulse, northPulse);
+    gl.drawArrays(gl.TRIANGLES, 0, 6);
+
+    // 6. Shooting stars
+    if (this.shooters.length > 0) {
+      gl.useProgram(this.progLine);
+      gl.uniformMatrix4fv(this.uLine.uVP, false, this.vpMat);
+      gl.uniform3f(this.uLine.uColor, 1.0, 0.96, 0.88);
+      gl.uniform1f(this.uLine.uOpacity, 1.0);
+      for (let i = 0; i < this.shooters.length; i++) {
+        const s = this.shooters[i];
+        const sp = Math.hypot(s.vx, s.vy, s.vz) || 1;
+        const prog = s.age / s.life;
+        const fade = Math.sin(prog * Math.PI);
+        const tailLen = s.tail * (0.65 + 0.35 * fade);
+
+        this.shootVerts[0] = s.x - (s.vx / sp) * tailLen;
+        this.shootVerts[1] = s.y - (s.vy / sp) * tailLen;
+        this.shootVerts[2] = s.z - (s.vz / sp) * tailLen;
+        this.shootVerts[3] = s.x;
+        this.shootVerts[4] = s.y;
+        this.shootVerts[5] = s.z;
+
+        gl.bindBuffer(gl.ARRAY_BUFFER, this.bufShootPos);
+        gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.shootVerts);
+        gl.enableVertexAttribArray(this.uLine.aPos);
+        gl.vertexAttribPointer(this.uLine.aPos, 3, gl.FLOAT, false, 0, 0);
+
+        this.shootAlphas[1] = fade * 0.88;
+        gl.bindBuffer(gl.ARRAY_BUFFER, this.bufShootAlpha);
+        gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.shootAlphas);
+        gl.enableVertexAttribArray(this.uLine.aAlpha);
+        gl.vertexAttribPointer(this.uLine.aAlpha, 1, gl.FLOAT, false, 0, 0);
+
+        gl.drawArrays(gl.LINES, 0, 2);
+      }
+    }
+  }
+}
