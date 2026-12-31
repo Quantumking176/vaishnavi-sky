@@ -1,8 +1,8 @@
-import { SITE_CONFIG } from "./config.js?v=20261231v6";
-import { SkyEngine } from "./sky-engine.js?v=20261231v6";
-import { AmbientAudio } from "./audio.js?v=20261231v6";
-import { IntroSceneFX } from "./intro-scene.js?v=20261231v6";
-import { SkyOverlayFX } from "./mouse-trail.js?v=20261231v6";
+import { SITE_CONFIG } from "./config.js?v=20261231v7";
+import { SkyEngine } from "./sky-engine.js?v=20261231v7";
+import { AmbientAudio } from "./audio.js?v=20261231v7";
+import { IntroSceneFX } from "./intro-scene.js?v=20261231v7";
+import { SkyOverlayFX } from "./mouse-trail.js?v=20261231v7";
 
 // High-speed LRU Image Cache with priority hints and decoded image retention
 class MediaCache {
