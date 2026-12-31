@@ -1,8 +1,8 @@
-import { SITE_CONFIG } from "./config.js?v=20261231v12";
-import { SkyEngine } from "./sky-engine.js?v=20261231v12";
-import { AmbientAudio } from "./audio.js?v=20261231v12";
-import { IntroSceneFX } from "./intro-scene.js?v=20261231v12";
-import { SkyOverlayFX } from "./mouse-trail.js?v=20261231v12";
+import { SITE_CONFIG } from "./config.js?v=20261231v13";
+import { SkyEngine } from "./sky-engine.js?v=20261231v13";
+import { AmbientAudio } from "./audio.js?v=20261231v13";
+import { IntroSceneFX } from "./intro-scene.js?v=20261231v13";
+import { SkyOverlayFX } from "./mouse-trail.js?v=20261231v13";
 
 // Zero-latency WebP Sprite Atlas loader:
 // Downloads all compact thumbnail contact sheets quietly in the background
@@ -322,12 +322,39 @@ function hydrateConfig() {
   letterTitle.textContent = SITE_CONFIG.northStar.title;
   letterDays.textContent = `${daysSinceStart.toLocaleString()} days since ${SITE_CONFIG.sinceLabel}`;
   letterBody.innerHTML = "";
-  for (const para of SITE_CONFIG.northStar.paragraphs) {
-    const p = document.createElement("p");
-    p.textContent = para;
-    letterBody.appendChild(p);
+  for (const entry of SITE_CONFIG.northStar.paragraphs) {
+    if (typeof entry === "string") {
+      const p = document.createElement("p");
+      p.className = "letter-p";
+      p.textContent = entry;
+      letterBody.appendChild(p);
+    } else if (entry && Array.isArray(entry.lines)) {
+      const block = document.createElement("div");
+      block.className = `letter-block letter-${entry.style || "verse"}`;
+      for (const line of entry.lines) {
+        const p = document.createElement("p");
+        p.textContent = line;
+        block.appendChild(p);
+      }
+      letterBody.appendChild(block);
+    } else if (entry && entry.text) {
+      const p = document.createElement("p");
+      p.className = `letter-p letter-${entry.style || "body"}`;
+      p.textContent = entry.text;
+      letterBody.appendChild(p);
+    }
   }
-  letterSignoff.textContent = SITE_CONFIG.northStar.signoff;
+  letterSignoff.innerHTML = "";
+  if (Array.isArray(SITE_CONFIG.northStar.signoffLines)) {
+    for (const line of SITE_CONFIG.northStar.signoffLines) {
+      const div = document.createElement("div");
+      div.className = "letter-signoff-line";
+      div.textContent = line;
+      letterSignoff.appendChild(div);
+    }
+  } else {
+    letterSignoff.textContent = SITE_CONFIG.northStar.signoff || "";
+  }
   hudHint.textContent = isCoarse ? SITE_CONFIG.hints.mobile : SITE_CONFIG.hints.desktop;
 }
 

@@ -2,8 +2,8 @@ import {
   buildStarLayout,
   MILKY_WAY_CORE_DIR,
   MILKY_WAY_NORMAL,
-} from "./stars-layout.js?v=20261231v12";
-import { Canvas2DBackend } from "./canvas-fallback.js?v=20261231v12";
+} from "./stars-layout.js?v=20261231v13";
+import { Canvas2DBackend } from "./canvas-fallback.js?v=20261231v13";
 
 // ---------- Minimal column-major mat4 math ----------
 function mat4Perspective(out, fovRad, aspect, near, far) {

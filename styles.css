@@ -267,6 +267,18 @@ button {
 }
 
 @media (max-width: 480px) {
+  .letter-card {
+    padding: 26px 20px 28px;
+  }
+  .letter-body {
+    gap: 20px;
+  }
+  .letter-signoff-line {
+    white-space: normal;
+  }
+}
+
+@media (max-width: 480px) {
   .hud-top {
     padding: calc(12px + var(--safe-top)) calc(12px + var(--safe-right)) 8px calc(14px + var(--safe-left));
   }
@@ -984,19 +996,21 @@ button {
 .letter-card {
   position: relative;
   z-index: 52;
-  width: min(560px, 100%);
-  max-height: calc(100dvh - 48px);
+  width: min(600px, 100%);
+  max-height: calc(100dvh - 44px - var(--safe-top) - var(--safe-bottom));
   overflow-y: auto;
-  padding: clamp(28px, 5vw, 48px) clamp(24px, 5vw, 44px);
+  padding: clamp(30px, 5vw, 50px) clamp(24px, 5vw, 48px);
   border-radius: 22px;
-  background: linear-gradient(160deg, rgba(22, 18, 36, 0.92), rgba(10, 11, 24, 0.94));
+  background: linear-gradient(160deg, rgba(22, 18, 36, 0.94), rgba(10, 11, 24, 0.96));
   border: 1px solid rgba(255, 216, 155, 0.36);
   box-shadow:
-    0 34px 90px rgba(0, 0, 0, 0.75),
-    0 0 80px rgba(255, 200, 130, 0.12),
+    0 34px 90px rgba(0, 0, 0, 0.78),
+    0 0 80px rgba(255, 200, 130, 0.14),
     inset 0 1px 0 rgba(255, 242, 220, 0.14);
   text-align: center;
   animation: scaleRise 300ms cubic-bezier(0.22, 1, 0.36, 1);
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 216, 155, 0.3) transparent;
 }
 
 .letter-close {
@@ -1035,16 +1049,17 @@ button {
 
 .letter-title {
   font-family: var(--serif);
-  font-size: clamp(32px, 5vw, 44px);
+  font-size: clamp(30px, 4.8vw, 42px);
   font-weight: 500;
   color: #fff8ee;
-  line-height: 1.05;
-  margin-bottom: 12px;
+  line-height: 1.12;
+  margin-bottom: 14px;
+  text-shadow: 0 0 28px rgba(255, 214, 158, 0.24);
 }
 
 .letter-days {
   display: inline-block;
-  margin: 0 auto 22px;
+  margin: 0 auto 28px;
   padding: 5px 14px;
   border-radius: 999px;
   background: rgba(255, 216, 155, 0.1);
@@ -1058,21 +1073,93 @@ button {
 .letter-body {
   display: flex;
   flex-direction: column;
-  gap: 15px;
+  gap: 24px;
   text-align: left;
   font-family: var(--serif);
-  font-size: clamp(19px, 2.3vw, 22px);
+  font-size: clamp(19px, 2.25vw, 22px);
+  line-height: 1.68;
+  color: rgba(247, 239, 228, 0.92);
+}
+
+.letter-p {
+  margin: 0;
+}
+
+.letter-lead {
+  text-align: left;
+  font-size: clamp(19.5px, 2.3vw, 22.5px);
+  color: rgba(255, 246, 234, 0.95);
+}
+
+.letter-highlight {
+  text-align: center;
+  margin: 6px 0;
+  padding: 12px 16px;
+  border-radius: 12px;
+  background: rgba(255, 216, 155, 0.07);
+  border-top: 1px solid rgba(255, 216, 155, 0.24);
+  border-bottom: 1px solid rgba(255, 216, 155, 0.24);
+  font-weight: 600;
+  letter-spacing: 0.045em;
+  font-size: clamp(17.5px, 2.1vw, 20.5px);
+  color: #ffe3b0;
+  text-shadow: 0 0 18px rgba(255, 210, 140, 0.25);
+}
+
+.letter-verse {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  text-align: center;
+  margin: 4px 0;
+  padding: 8px 12px;
+  font-style: italic;
+  font-size: clamp(19.5px, 2.35vw, 23px);
   line-height: 1.56;
-  color: rgba(247, 239, 228, 0.9);
+  color: #fff6ea;
+}
+
+.letter-verse p {
+  margin: 0;
+}
+
+.letter-ask-soft {
+  text-align: center;
+  margin: 6px 0;
+  font-style: italic;
+  font-size: clamp(22px, 2.7vw, 26px);
+  color: #ffe4b4;
+  text-shadow: 0 0 22px rgba(255, 212, 145, 0.28);
+}
+
+.letter-question {
+  text-align: center;
+  margin: 10px 0 4px;
+  font-weight: 600;
+  font-size: clamp(27px, 3.6vw, 34px);
+  line-height: 1.25;
+  color: #ffdbe6;
+  text-shadow: 0 0 28px rgba(243, 166, 184, 0.45);
 }
 
 .letter-signoff {
-  margin-top: 26px;
+  margin-top: 34px;
+  padding-top: 18px;
+  border-top: 1px solid rgba(255, 224, 178, 0.16);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 5px;
   text-align: right;
   font-family: var(--serif);
   font-style: italic;
-  font-size: 23px;
+  font-size: clamp(20px, 2.4vw, 23px);
+  line-height: 1.4;
   color: var(--gold);
+}
+
+.letter-signoff-line {
+  white-space: nowrap;
 }
 
 /* =================================================================
