@@ -22,7 +22,7 @@
       rel="stylesheet"
     />
     <title>Vaishnavi's Sky</title>
-    <link rel="stylesheet" href="./styles.css?v=20261231v10" />
+    <link rel="stylesheet" href="./styles.css?v=20261231v11" />
   </head>
   <body>
     <!-- Fullscreen 3D Milky Way Star Sky Canvas -->
@@ -53,6 +53,22 @@
       </div>
 
       <div class="hud-actions">
+        <button
+          id="btn-shower"
+          class="icon-btn icon-btn-shower"
+          type="button"
+          title="Meteorite shower (S)"
+          aria-label="Trigger a 5-second meteorite shower"
+          aria-pressed="false"
+        >
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M19 5l-9 9" />
+            <path d="M13 4l-6 6" opacity="0.7" />
+            <path d="M20 11l-5 5" opacity="0.6" />
+            <circle cx="9" cy="15" r="2" fill="currentColor" stroke="none" />
+          </svg>
+        </button>
+
         <button
           id="btn-moon"
           class="icon-btn"
@@ -137,6 +153,7 @@
       </button>
       <div class="polaroid-media" id="star-card-media">
         <div class="media-shimmer"></div>
+        <canvas id="star-card-atlas" class="star-card-atlas" width="180" height="180" aria-hidden="true"></canvas>
         <img id="star-card-img" alt="Memory preview" referrerpolicy="no-referrer" decoding="async" />
         <span id="star-card-fav" class="fav-badge" hidden>★ Favorite</span>
         <span id="star-card-video" class="video-badge" hidden>
@@ -288,6 +305,6 @@
     <!-- Quiet status toast -->
     <div id="toast" class="toast" role="status" aria-live="polite" aria-hidden="true"></div>
 
-    <script type="module" src="./src/app.js?v=20261231v10"></script>
+    <script type="module" src="./src/app.js?v=20261231v11"></script>
   </body>
 </html>

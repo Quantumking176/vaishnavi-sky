@@ -1,8 +1,80 @@
-import { SITE_CONFIG } from "./config.js?v=20261231v10";
-import { SkyEngine } from "./sky-engine.js?v=20261231v10";
-import { AmbientAudio } from "./audio.js?v=20261231v10";
-import { IntroSceneFX } from "./intro-scene.js?v=20261231v10";
-import { SkyOverlayFX } from "./mouse-trail.js?v=20261231v10";
+import { SITE_CONFIG } from "./config.js?v=20261231v11";
+import { SkyEngine } from "./sky-engine.js?v=20261231v11";
+import { AmbientAudio } from "./audio.js?v=20261231v11";
+import { IntroSceneFX } from "./intro-scene.js?v=20261231v11";
+import { SkyOverlayFX } from "./mouse-trail.js?v=20261231v11";
+
+// Zero-latency WebP Sprite Atlas loader:
+// Downloads all compact thumbnail contact sheets quietly in the background
+// so hovering ANY of the 1,405 stars pops up its photo in 0 ms!
+class ThumbAtlas {
+  constructor(metaUrl, baseUrl) {
+    this.metaUrl = metaUrl;
+    this.baseUrl = baseUrl;
+    this.meta = null;
+    this.sheets = [];
+    this.ready = [];
+    this.missing = new Set();
+  }
+  async load() {
+    try {
+      const res = await fetch(this.metaUrl);
+      if (!res.ok) return;
+      const meta = await res.json();
+      if (!meta || !meta.sheets) return;
+      this.meta = meta;
+      this.missing = new Set(meta.missing || []);
+      const v = meta.version || "1";
+      this.sheets = new Array(meta.sheets).fill(null);
+      this.ready = new Array(meta.sheets).fill(false);
+
+      // Load sheets smoothly (3 at a time so intro stays crisp and responsive)
+      const queue = Array.from({ length: meta.sheets }, (_, i) => i);
+      const loadOne = (si) => new Promise((resolve) => {
+        const img = new Image();
+        img.decoding = "async";
+        img.onload = () => { this.sheets[si] = img; this.ready[si] = true; resolve(); };
+        img.onerror = () => resolve();
+        img.src = `${this.baseUrl}sheet_${si}.webp?v=${v}`;
+      });
+      const workers = [0, 1, 2].map(async () => {
+        while (queue.length) {
+          const si = queue.shift();
+          await loadOne(si);
+        }
+      });
+      await Promise.all(workers);
+    } catch { /* graceful fallback to direct Google Photos URLs */ }
+  }
+  has(index) {
+    if (!this.meta || this.missing.has(index)) return false;
+    const si = Math.floor(index / this.meta.perSheet);
+    return !!this.ready[si];
+  }
+  draw(index, canvasEl) {
+    if (!this.has(index) || !canvasEl) return false;
+    const { tileSize, cols, perSheet } = this.meta;
+    const si = Math.floor(index / perSheet);
+    const slot = index % perSheet;
+    const col = slot % cols;
+    const row = Math.floor(slot / cols);
+    if (canvasEl.width !== tileSize) canvasEl.width = tileSize;
+    if (canvasEl.height !== tileSize) canvasEl.height = tileSize;
+    const ctx = canvasEl.getContext("2d");
+    ctx.drawImage(
+      this.sheets[si],
+      col * tileSize, row * tileSize, tileSize, tileSize,
+      0, 0, tileSize, tileSize
+    );
+    return true;
+  }
+  toDataUrl(index) {
+    if (!this.has(index)) return null;
+    const tmp = document.createElement("canvas");
+    if (!this.draw(index, tmp)) return null;
+    try { return tmp.toDataURL("image/webp", 0.85); } catch { return null; }
+  }
+}
 
 // High-speed LRU Image Cache with O(1) warm deduplication & high HTTP/2 concurrency
 class MediaCache {
@@ -131,6 +203,7 @@ const hudHint = $("hud-hint");
 const brandTitle = $("brand-title");
 const brandMeta = $("brand-meta");
 
+const btnShower = $("btn-shower");
 const btnMoon = $("btn-moon");
 const btnHeart = $("btn-heart");
 const btnReset = $("btn-reset");
@@ -155,6 +228,7 @@ const introError = $("intro-error");
 const starCard = $("star-card");
 const starCardClose = $("star-card-close");
 const starCardMedia = $("star-card-media");
+const starCardAtlas = $("star-card-atlas");
 const starCardImg = $("star-card-img");
 const starCardFav = $("star-card-fav");
 const starCardVideo = $("star-card-video");
@@ -202,6 +276,7 @@ let engine = null;
 let introFX = null;
 let overlayFX = null;
 let audio = null;
+let atlas = null;
 const cache = new MediaCache(1500, 36);
 
 let isCoarse = window.matchMedia("(pointer: coarse)").matches;
@@ -392,6 +467,11 @@ function showStarCard(index, pinned = false) {
     starCardTime.textContent = formatTime(item.t) || (item.v ? "Video" : "");
     starCardIndex.textContent = `#${index + 1}`;
 
+    // 1. Instant 0ms WebP Atlas thumbnail!
+    const drewAtlas = atlas?.draw(index, starCardAtlas);
+    starCardAtlas.classList.toggle("is-loaded", !!drewAtlas);
+
+    // 2. Crisp uncropped Google Photos upgrade (immediate if cached, otherwise silent fade-in)
     const pUrl = previewUrl(item), pFb = previewFallbackUrl(item);
     const entry = cache.loadPreview(pUrl, pFb, "high");
     if (entry.ready) {
@@ -455,6 +535,7 @@ function hideCard() {
   activeCard = null;
   starCard.classList.remove("is-visible", "is-favorite");
   starCard.setAttribute("aria-hidden", "true");
+  starCardAtlas?.classList.remove("is-loaded");
   northCard.classList.remove("is-visible");
   northCard.setAttribute("aria-hidden", "true");
   tetherSvg.classList.remove("is-visible");
@@ -574,7 +655,8 @@ function loadLightboxItem(idx) {
   lbVideo.hidden = true; lbThumb.hidden = false; lbFull.hidden = false;
   const pUrl = previewUrl(item);
   const cachedPrev = cache.getPreview(pUrl);
-  lbThumb.src = cachedPrev && cachedPrev.ready ? cachedPrev.src : pUrl;
+  const atlasThumb = (!cachedPrev || !cachedPrev.ready) ? atlas?.toDataUrl(idx) : null;
+  lbThumb.src = cachedPrev && cachedPrev.ready ? cachedPrev.src : (atlasThumb || pUrl);
 
   const fUrl = fullUrl(item);
   const cachedFull = cache.getFull(fUrl);
@@ -738,6 +820,15 @@ btnEnter.addEventListener("click", () => {
   }
 });
 
+btnShower?.addEventListener("click", () => {
+  if (!engine || !entered) return;
+  const started = engine.triggerMeteorShower(5.0);
+  if (started) {
+    btnShower.setAttribute("aria-pressed", "true");
+    showToast("Meteorite shower passing overhead ✦", 3000);
+  }
+});
+
 btnMoon.addEventListener("click", returnToHilltop);
 btnHeart.addEventListener("click", toggleHeartDive);
 btnReset.addEventListener("click", () => { hideCard(); engine?.resetView(); });
@@ -791,6 +882,7 @@ window.addEventListener("keydown", (e) => {
   if (k === "r") { hideCard(); engine?.resetView(); }
   else if (k === "h") toggleHeartDive();
   else if (k === "m") btnAudio.click();
+  else if (k === "s") btnShower?.click();
 });
 
 // ---------- Boot ----------
@@ -819,12 +911,19 @@ async function init() {
   brandMeta.textContent = `${items.length.toLocaleString()} stars · ${daysSinceStart.toLocaleString()} days`;
   introSubtitle.textContent = `${items.length.toLocaleString()} stars across the Milky Way — and a secret at the heart.`;
   buildYearPills();
+
+  // Quietly download the compact WebP sprite atlas in the background for 0 ms star hovers!
+  if (SITE_CONFIG.thumbAtlasMetaUrl) {
+    atlas = new ThumbAtlas(SITE_CONFIG.thumbAtlasMetaUrl, SITE_CONFIG.thumbAtlasBaseUrl);
+    atlas.load();
+  }
   warmFavoriteStars();
 
   try {
     engine = new SkyEngine(canvas, items, {
       onHover: (hit) => handleHover(hit),
       onWish: (x, y) => handleWishCatch(x, y),
+      onShowerEnd: () => btnShower?.setAttribute("aria-pressed", "false"),
       onCameraSettle: () => warmVisibleStars(140),
       getAudioEnergy: (t) => audio?.getEnergy(t) || { bass: 0, shimmer: 0, overall: 0 },
       onClick: (hit, isTouch) => {

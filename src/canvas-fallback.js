@@ -1,4 +1,4 @@
-import { MILKY_WAY_CORE_DIR, MILKY_WAY_NORMAL } from "./stars-layout.js?v=20261231v10";
+import { MILKY_WAY_CORE_DIR, MILKY_WAY_NORMAL } from "./stars-layout.js?v=20261231v11";
 
 /**
  * Ultra-fast Canvas 2D fallback renderer (60 FPS even on mobile WebView!):

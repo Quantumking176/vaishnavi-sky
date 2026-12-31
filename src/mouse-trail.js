@@ -1,14 +1,32 @@
 /**
- * Ultra-smooth, sleek yellow PC cursor comet trail + expanding golden
- * ripple waves whenever a "Make a Wish" shooting star is caught.
+ * Ultra-smooth, continuous tapered yellow PC cursor comet trail + expanding
+ * golden ripple waves whenever a "Make a Wish" shooting star is caught.
  *
- * Smoothness design:
- * - Exponentially smoothed pointer follower + dense midpoint interpolation
- *   eliminates jagged raw mouse steps at 60 / 120 / 144 Hz.
- * - Drawn as a true quadratic Bezier spline curve (zero sharp corners!).
- * - Compact, short-lived luminous ribbon so it feels delicate and classy.
+ * Why ZERO dots / beads when fading:
+ * - Raw mouse points are spring-smoothed, arc-length trimmed (short & sleek),
+ *   and refined with Chaikin spline smoothing (no sharp corners or overshoot).
+ * - Rendered as TWO single closed tapered ribbon polygons (soft glow + crisp core)
+ *   filled with a single smooth tail->head linear gradient — zero overlapping
+ *   line-cap joints, zero dashed/dotted fading artifacts!
  * - Demand-driven rAF: sleeps at 0% CPU/GPU when idle.
  */
+function chaikinSmooth(pts, passes = 2) {
+  let curr = pts;
+  for (let p = 0; p < passes; p++) {
+    if (curr.length < 3) break;
+    const out = [curr[0]];
+    for (let i = 0; i < curr.length - 1; i++) {
+      const a = curr[i];
+      const b = curr[i + 1];
+      out.push({ x: a.x * 0.75 + b.x * 0.25, y: a.y * 0.75 + b.y * 0.25 });
+      out.push({ x: a.x * 0.25 + b.x * 0.75, y: a.y * 0.25 + b.y * 0.75 });
+    }
+    out.push(curr[curr.length - 1]);
+    curr = out;
+  }
+  return curr;
+}
+
 export class SkyOverlayFX {
   constructor(canvas) {
     this.canvas = canvas;
@@ -18,10 +36,12 @@ export class SkyOverlayFX {
     this.dpr = Math.min(window.devicePixelRatio || 1, 1.5);
     this.enabled = false;
 
-    this.points = [];  // smoothed spline trail points { x, y, age, life }
-    this.sparks = [];  // delicate yellow stardust motes
+    this.points = [];  // raw smoothed spine points { x, y, age }
     this.ripples = []; // expanding golden wish ripples
+    this.burstSparks = []; // only used when catching a Wish Meteor
 
+    this.trailLife = 0.34;     // short, crisp fade duration (seconds)
+    this.maxArcPx = 148;       // sleek compact max ribbon length (pixels)
     this.target = null;
     this.head = null;
     this.lastEmit = null;
@@ -37,7 +57,7 @@ export class SkyOverlayFX {
       if (!this.head) {
         this.head = { x, y };
         this.lastEmit = { x, y };
-        this.points.push({ x, y, age: 0, life: 0.34 });
+        this.points.push({ x, y, age: 0 });
       }
       this._kick();
     };
@@ -76,7 +96,7 @@ export class SkyOverlayFX {
     this.enabled = !!on;
     if (!on) {
       this.points = [];
-      this.sparks = [];
+      this.burstSparks = [];
       this.ripples = [];
       this.target = null;
       this.head = null;
@@ -92,20 +112,63 @@ export class SkyOverlayFX {
   burstWish(x, y) {
     this.ripples.push({ x, y, age: 0, life: 1.0 });
     this.ripples.push({ x, y, age: -0.14, life: 1.1 });
-    for (let i = 0; i < 22; i++) {
-      const ang = (i / 22) * Math.PI * 2 + (Math.random() - 0.5) * 0.25;
-      const spd = 48 + Math.random() * 110;
-      this.sparks.push({
+    for (let i = 0; i < 24; i++) {
+      const ang = (i / 24) * Math.PI * 2 + (Math.random() - 0.5) * 0.25;
+      const spd = 48 + Math.random() * 112;
+      this.burstSparks.push({
         x, y,
         vx: Math.cos(ang) * spd,
         vy: Math.sin(ang) * spd,
         age: 0,
         life: 0.72 + Math.random() * 0.5,
-        r: 1.2 + Math.random() * 1.8,
+        r: 1.3 + Math.random() * 1.9,
         bright: i % 2 === 0,
       });
     }
     this._kick();
+  }
+
+  _drawTaperedRibbon(ctx, curve, maxHalfW, headAlpha, rgbGlow, rgbCore) {
+    const n = curve.length;
+    if (n < 2) return;
+
+    const tail = curve[0];
+    const head = curve[n - 1];
+    if (Math.hypot(head.x - tail.x, head.y - tail.y) < 1.0) return;
+
+    const left = new Array(n);
+    const right = new Array(n);
+
+    for (let i = 0; i < n; i++) {
+      const p0 = i > 0 ? curve[i - 1] : curve[i];
+      const p1 = i < n - 1 ? curve[i + 1] : curve[i];
+      let tx = p1.x - p0.x;
+      let ty = p1.y - p0.y;
+      const len = Math.hypot(tx, ty) || 1;
+      tx /= len; ty /= len;
+      const nx = -ty, ny = tx;
+
+      // Smooth teardrop taper: razor point at tail (0) -> sleek curve -> rounded head (1)
+      const t = i / (n - 1);
+      const taper = Math.pow(t, 1.35) * (t < 0.92 ? 1.0 : 1.0 - Math.pow((t - 0.92) / 0.08, 2) * 0.25);
+      const hw = maxHalfW * taper;
+      left[i] = { x: curve[i].x + nx * hw, y: curve[i].y + ny * hw };
+      right[i] = { x: curve[i].x - nx * hw, y: curve[i].y - ny * hw };
+    }
+
+    const grad = ctx.createLinearGradient(tail.x, tail.y, head.x, head.y);
+    grad.addColorStop(0.0, `rgba(${rgbGlow}, 0)`);
+    grad.addColorStop(0.32, `rgba(${rgbGlow}, ${(headAlpha * 0.24).toFixed(3)})`);
+    grad.addColorStop(0.72, `rgba(${rgbGlow}, ${(headAlpha * 0.68).toFixed(3)})`);
+    grad.addColorStop(1.0, `rgba(${rgbCore}, ${headAlpha.toFixed(3)})`);
+
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.moveTo(left[0].x, left[0].y);
+    for (let i = 1; i < n; i++) ctx.lineTo(left[i].x, left[i].y);
+    for (let i = n - 1; i >= 0; i--) ctx.lineTo(right[i].x, right[i].y);
+    ctx.closePath();
+    ctx.fill();
   }
 
   _loop(now) {
@@ -113,120 +176,88 @@ export class SkyOverlayFX {
     this.lastTime = now;
     const ctx = this.ctx;
 
-    // 1. Frame-rate independent spring smoothing toward exact cursor position
+    // 1. Frame-rate independent spring follow toward exact cursor position
     if (this.target && this.head) {
-      const follow = 1 - Math.exp(-38 * dt);
+      const follow = 1 - Math.exp(-42 * dt);
       const nx = this.head.x + (this.target.x - this.head.x) * follow;
       const ny = this.head.y + (this.target.y - this.head.y) * follow;
       const dx = nx - (this.lastEmit?.x ?? nx);
       const dy = ny - (this.lastEmit?.y ?? ny);
       const dist = Math.hypot(dx, dy);
 
-      if (dist > 1.8) {
-        // Subdivide fast sweeps into tiny evenly spaced samples so curve stays silk-smooth
-        const steps = Math.min(6, Math.max(1, Math.ceil(dist / 6)));
-        for (let s = 1; s <= steps; s++) {
-          const f = s / steps;
-          this.points.push({
-            x: (this.lastEmit?.x ?? nx) + dx * f,
-            y: (this.lastEmit?.y ?? ny) + dy * f,
-            age: 0,
-            life: 0.34,
-          });
+      if (dist > 1.2) {
+        // Break cleanly if cursor jumped far (e.g. re-entered window)
+        if (dist > 220) {
+          this.points = [{ x: nx, y: ny, age: 0 }];
+        } else {
+          this.points.push({ x: nx, y: ny, age: 0 });
         }
-        if (this.points.length > 26) {
-          this.points.splice(0, this.points.length - 26);
-        }
-
-        // Occasional delicate yellow stardust mote
-        if (dist > 7 && this.sparks.length < 44) {
-          this.sparks.push({
-            x: nx + (Math.random() - 0.5) * 5,
-            y: ny + (Math.random() - 0.5) * 5,
-            vx: -dx * 0.8 + (Math.random() - 0.5) * 16,
-            vy: -dy * 0.8 + (Math.random() - 0.5) * 16 - 4,
-            age: 0,
-            life: 0.42 + Math.random() * 0.28,
-            r: 0.8 + Math.random() * 1.15,
-            bright: Math.random() < 0.4,
-          });
-        }
-
         this.lastEmit = { x: nx, y: ny };
       }
       this.head.x = nx;
       this.head.y = ny;
-
-      // Once settled right on the cursor, release target so idle loop sleeps
-      if (Math.hypot(this.target.x - this.head.x, this.target.y - this.head.y) < 0.35 && this.points.length === 0) {
-        this.target = null;
-      }
     }
 
-    // Age & prune points
+    // 2. Smoothly age & retract tail points + enforce compact max arc length
     for (let i = this.points.length - 1; i >= 0; i--) {
       this.points[i].age += dt;
-      if (this.points[i].age >= this.points[i].life) this.points.splice(i, 1);
+      if (this.points[i].age >= this.trailLife) {
+        this.points.splice(i, 1);
+      }
+    }
+    let arc = 0;
+    for (let i = this.points.length - 1; i > 0; i--) {
+      arc += Math.hypot(this.points[i].x - this.points[i - 1].x, this.points[i].y - this.points[i - 1].y);
+      if (arc > this.maxArcPx) {
+        this.points.splice(0, i - 1);
+        break;
+      }
     }
 
     ctx.clearRect(0, 0, this.width, this.height);
 
-    // 2. Smooth tapered yellow quadratic-Bezier spline ribbon
+    // 3. Draw ONE continuous silky tapered yellow comet ribbon (zero dots, zero seams!)
     const pts = this.points;
     if (pts.length >= 2) {
-      ctx.save();
-      ctx.globalCompositeOperation = "lighter";
-      ctx.lineCap = "round";
-      ctx.lineJoin = "round";
-      const n = pts.length;
+      // Smooth overall fade as cursor stops moving
+      const headAge = pts[pts.length - 1].age;
+      const globalFade = Math.pow(Math.max(0, 1 - headAge / this.trailLife), 1.25);
 
-      for (let i = 1; i < n; i++) {
-        const prev = pts[i - 1];
-        const curr = pts[i];
-        const next = i + 1 < n ? pts[i + 1] : curr;
+      if (globalFade > 0.01) {
+        const curve = chaikinSmooth(pts, 2);
+        ctx.save();
+        ctx.globalCompositeOperation = "lighter";
 
-        // Break cleanly on huge teleport jumps
-        if (Math.hypot(curr.x - prev.x, curr.y - prev.y) > 90) continue;
+        // Soft outer golden halo ribbon
+        this._drawTaperedRibbon(ctx, curve, 5.2 * (0.45 + 0.55 * globalFade), globalFade * 0.30, "255, 200, 28", "255, 224, 68");
+        // Crisp slender sunlit yellow core ribbon
+        this._drawTaperedRibbon(ctx, curve, 1.9 * (0.4 + 0.6 * globalFade), globalFade * 0.92, "255, 218, 48", "255, 248, 152");
 
-        const lifeT = Math.max(0, 1 - curr.age / curr.life);
-        const posT = i / (n - 1);
-        const w = Math.pow(posT, 0.85) * lifeT;
-        if (w < 0.02) continue;
-
-        // Midpoint Bezier coordinates -> C1-continuous ultra-smooth curve!
-        const mx0 = i === 1 ? prev.x : (prev.x + curr.x) * 0.5;
-        const my0 = i === 1 ? prev.y : (prev.y + curr.y) * 0.5;
-        const mx1 = i === n - 1 ? curr.x : (curr.x + next.x) * 0.5;
-        const my1 = i === n - 1 ? curr.y : (curr.y + next.y) * 0.5;
-
-        // Subtle warm yellow outer glow
-        ctx.strokeStyle = `rgba(255, 208, 42, ${(w * w * 0.24).toFixed(3)})`;
-        ctx.lineWidth = Math.max(0.8, w * 4.2);
+        // Delicate luminous comet tip right under the cursor while moving
+        const tip = curve[curve.length - 1];
+        const tipR = 5.5 * globalFade;
+        const tg = ctx.createRadialGradient(tip.x, tip.y, 0, tip.x, tip.y, tipR);
+        tg.addColorStop(0.0, `rgba(255, 250, 178, ${(globalFade * 0.85).toFixed(3)})`);
+        tg.addColorStop(0.45, `rgba(255, 218, 52, ${(globalFade * 0.32).toFixed(3)})`);
+        tg.addColorStop(1.0, "rgba(255, 200, 24, 0)");
+        ctx.fillStyle = tg;
         ctx.beginPath();
-        ctx.moveTo(mx0, my0);
-        ctx.quadraticCurveTo(curr.x, curr.y, mx1, my1);
-        ctx.stroke();
+        ctx.arc(tip.x, tip.y, tipR, 0, Math.PI * 2);
+        ctx.fill();
 
-        // Crisp sunlit yellow core thread
-        ctx.strokeStyle = `rgba(255, 240, 108, ${(w * (0.28 + 0.62 * posT)).toFixed(3)})`;
-        ctx.lineWidth = Math.max(0.6, w * 1.75);
-        ctx.beginPath();
-        ctx.moveTo(mx0, my0);
-        ctx.quadraticCurveTo(curr.x, curr.y, mx1, my1);
-        ctx.stroke();
+        ctx.restore();
       }
-      ctx.restore();
     }
 
-    // 3. Delicate drifting yellow stardust motes
-    if (this.sparks.length) {
+    // 4. Celebratory wish-catch sparks (never spawned on normal cursor trail!)
+    if (this.burstSparks.length) {
       ctx.save();
       ctx.globalCompositeOperation = "lighter";
-      for (let i = this.sparks.length - 1; i >= 0; i--) {
-        const s = this.sparks[i];
+      for (let i = this.burstSparks.length - 1; i >= 0; i--) {
+        const s = this.burstSparks[i];
         s.age += dt;
         if (s.age >= s.life) {
-          this.sparks.splice(i, 1);
+          this.burstSparks.splice(i, 1);
           continue;
         }
         s.x += s.vx * dt;
@@ -236,8 +267,8 @@ export class SkyOverlayFX {
         s.vy *= drag;
         const a = Math.pow(1 - s.age / s.life, 1.5);
         ctx.fillStyle = s.bright
-          ? `rgba(255, 246, 148, ${(a * 0.88).toFixed(3)})`
-          : `rgba(255, 214, 52, ${(a * 0.72).toFixed(3)})`;
+          ? `rgba(255, 246, 148, ${(a * 0.9).toFixed(3)})`
+          : `rgba(255, 214, 52, ${(a * 0.78).toFixed(3)})`;
         ctx.beginPath();
         ctx.arc(s.x, s.y, s.r * (0.4 + 0.6 * a), 0, Math.PI * 2);
         ctx.fill();
@@ -245,7 +276,7 @@ export class SkyOverlayFX {
       ctx.restore();
     }
 
-    // 4. Expanding golden wish ripples
+    // 5. Expanding golden wish ripples
     for (let i = this.ripples.length - 1; i >= 0; i--) {
       const r = this.ripples[i];
       r.age += dt;
@@ -264,9 +295,8 @@ export class SkyOverlayFX {
       ctx.stroke();
     }
 
-    // Sleep at 0% CPU when trail, sparks, and ripples have finished fading
     const headSettled = !this.target || !this.head || Math.hypot(this.target.x - this.head.x, this.target.y - this.head.y) < 0.35;
-    if (pts.length || this.sparks.length || this.ripples.length || !headSettled) {
+    if (pts.length || this.burstSparks.length || this.ripples.length || !headSettled) {
       this.rafId = requestAnimationFrame(this._loop);
     } else {
       this.rafId = 0;

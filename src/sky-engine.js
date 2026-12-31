@@ -2,8 +2,8 @@ import {
   buildStarLayout,
   MILKY_WAY_CORE_DIR,
   MILKY_WAY_NORMAL,
-} from "./stars-layout.js?v=20261231v10";
-import { Canvas2DBackend } from "./canvas-fallback.js?v=20261231v10";
+} from "./stars-layout.js?v=20261231v11";
+import { Canvas2DBackend } from "./canvas-fallback.js?v=20261231v11";
 
 // ---------- Minimal column-major mat4 math ----------
 function mat4Perspective(out, fovRad, aspect, near, far) {
@@ -534,6 +534,7 @@ export class SkyEngine {
 
     this.shooters = [];
     this.pendingBursts = [];
+    this.showerActiveUntil = 0;
     this.nextSoloMeteor = 2.0;
     this.nextShowerAt = 9.0;
     this.nextWishAt = 16.0;
@@ -1046,22 +1047,43 @@ export class SkyEngine {
 
   // ---------- Realistic Meteor Shower + Catchable Wish Bolides ----------
   _spawnMeteor(options = {}) {
-    const { radiantAngle = null, dirSign = null, bolide = false, wish = false } = options;
+    const {
+      radiantAngle = null,
+      dirSign = null,
+      bolide = false,
+      wish = false,
+      grandShower = false,
+    } = options;
     const sign = dirSign !== null ? dirSign : (Math.random() < 0.58 ? 1 : -1);
     const angle = wish
       ? -0.24 - Math.random() * 0.14
       : radiantAngle !== null
-        ? radiantAngle + (Math.random() - 0.5) * 0.16
+        ? radiantAngle + (Math.random() - 0.5) * (grandShower ? 0.045 : 0.16)
         : -0.28 - Math.random() * 0.42;
 
-    const dist = wish ? 112 : 128 + Math.random() * 98;
-    const lateral = wish ? -sign * (58 + Math.random() * 18) : (Math.random() - 0.5) * 185;
-    const vertical = wish ? 28 + Math.random() * 18 : 10 + Math.random() * 72;
+    const dist = wish ? 112 : grandShower ? 116 + Math.random() * 68 : 128 + Math.random() * 98;
+    // Start slightly upwind across the whole viewport so big shower meteors sweep cleanly across screen!
+    const lateral = wish
+      ? -sign * (58 + Math.random() * 18)
+      : grandShower
+        ? -sign * (35 + Math.random() * 88) + (Math.random() - 0.5) * 44
+        : (Math.random() - 0.5) * 185;
+    const vertical = wish
+      ? 28 + Math.random() * 18
+      : grandShower
+        ? -14 + Math.random() * 96
+        : 10 + Math.random() * 72;
     const x = this.cam.tx + this.basis.fx * dist + this.basis.rx * lateral + this.basis.ux * vertical;
     const y = this.cam.ty + this.basis.fy * dist + this.basis.ry * lateral + this.basis.uy * vertical;
     const z = this.cam.tz + this.basis.fz * dist + this.basis.rz * lateral + this.basis.uz * vertical;
 
-    const speed = wish ? 36 + Math.random() * 8 : bolide ? 98 + Math.random() * 34 : 84 + Math.random() * 58;
+    const speed = wish
+      ? 36 + Math.random() * 8
+      : grandShower
+        ? 112 + Math.random() * 48
+        : bolide
+          ? 98 + Math.random() * 34
+          : 84 + Math.random() * 58;
     const ux = this.basis.rx * Math.cos(angle) * sign + this.basis.ux * Math.sin(angle);
     const uy = this.basis.ry * Math.cos(angle) * sign + this.basis.uy * Math.sin(angle);
     const uz = this.basis.rz * Math.cos(angle) * sign + this.basis.uz * Math.sin(angle);
@@ -1069,9 +1091,11 @@ export class SkyEngine {
     const hueRoll = Math.random();
     const color = wish
       ? [1.0, 0.89, 0.58]
-      : bolide
-        ? (hueRoll < 0.5 ? [0.76, 0.96, 1.0] : [1.0, 0.89, 0.66])
-        : (hueRoll < 0.62 ? [1.0, 0.97, 0.92] : hueRoll < 0.84 ? [0.8, 0.92, 1.0] : [1.0, 0.86, 0.68]);
+      : grandShower
+        ? (hueRoll < 0.42 ? [1.0, 0.96, 0.84] : hueRoll < 0.74 ? [0.78, 0.95, 1.0] : [1.0, 0.88, 0.58])
+        : bolide
+          ? (hueRoll < 0.5 ? [0.76, 0.96, 1.0] : [1.0, 0.89, 0.66])
+          : (hueRoll < 0.62 ? [1.0, 0.97, 0.92] : hueRoll < 0.84 ? [0.8, 0.92, 1.0] : [1.0, 0.86, 0.68]);
 
     this.shooters.push({
       x, y, z,
@@ -1079,11 +1103,11 @@ export class SkyEngine {
       vy: uy * speed,
       vz: uz * speed,
       age: 0,
-      life: wish ? 3.5 : bolide ? 0.95 + Math.random() * 0.42 : 0.48 + Math.random() * 0.44,
-      tail: wish ? 42 : bolide ? 30 + Math.random() * 14 : 14 + Math.random() * 12,
-      bright: wish ? 1.0 : bolide ? 0.95 : 0.55 + Math.random() * 0.34,
+      life: wish ? 3.5 : grandShower ? 0.92 + Math.random() * 0.48 : bolide ? 0.95 + Math.random() * 0.42 : 0.48 + Math.random() * 0.44,
+      tail: wish ? 42 : grandShower ? 34 + Math.random() * 20 : bolide ? 30 + Math.random() * 14 : 14 + Math.random() * 12,
+      bright: wish ? 1.0 : grandShower ? 0.92 + Math.random() * 0.14 : bolide ? 0.95 : 0.55 + Math.random() * 0.34,
       color,
-      bolide: bolide || wish,
+      bolide: bolide || wish || grandShower,
       wish,
       caught: false,
     });
@@ -1103,6 +1127,43 @@ export class SkyEngine {
       });
       offset += 0.18 + Math.random() * 0.52;
     }
+  }
+
+  /**
+   * Triggers a dramatic 5-second grand meteor shower: dozens of big, bright
+   * bolides streaking parallel across the entire sky in ONE single direction!
+   */
+  triggerMeteorShower(durationSec = 5.0) {
+    if (this.introMode) return false;
+    const radiantAngle = -0.36;
+    const dirSign = Math.random() < 0.65 ? 1 : -1;
+    // Immediate opening salvo so clicking the button feels instantaneous
+    for (let i = 0; i < 3; i++) {
+      this._spawnMeteor({ radiantAngle, dirSign, bolide: true, grandShower: true });
+    }
+    let t = 0.08;
+    while (t < durationSec) {
+      this.pendingBursts.push({
+        spawnAt: this.elapsed + t,
+        radiantAngle,
+        dirSign,
+        bolide: true,
+        grandShower: true,
+      });
+      // Occasionally pair a second bright meteor right beside it
+      if (Math.random() < 0.38) {
+        this.pendingBursts.push({
+          spawnAt: this.elapsed + t + 0.04,
+          radiantAngle,
+          dirSign,
+          bolide: true,
+          grandShower: true,
+        });
+      }
+      t += 0.14 + Math.random() * 0.14;
+    }
+    this.showerActiveUntil = Math.max(this.showerActiveUntil, this.elapsed + durationSec + 0.9);
+    return true;
   }
 
   // ---------- Bulletproof Touch & Mouse Input (window-tracked, zero stuck pointers!) ----------
@@ -1376,6 +1437,10 @@ export class SkyEngine {
         if (this.elapsed >= this.pendingBursts[i].spawnAt) {
           this._spawnMeteor(this.pendingBursts.splice(i, 1)[0]);
         }
+      }
+      if (this.showerActiveUntil > 0 && this.elapsed >= this.showerActiveUntil) {
+        this.showerActiveUntil = 0;
+        this.callbacks.onShowerEnd?.();
       }
     }
 
