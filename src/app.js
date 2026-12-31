@@ -1,8 +1,8 @@
-import { SITE_CONFIG } from "./config.js?v=20261231v11";
-import { SkyEngine } from "./sky-engine.js?v=20261231v11";
-import { AmbientAudio } from "./audio.js?v=20261231v11";
-import { IntroSceneFX } from "./intro-scene.js?v=20261231v11";
-import { SkyOverlayFX } from "./mouse-trail.js?v=20261231v11";
+import { SITE_CONFIG } from "./config.js?v=20261231v12";
+import { SkyEngine } from "./sky-engine.js?v=20261231v12";
+import { AmbientAudio } from "./audio.js?v=20261231v12";
+import { IntroSceneFX } from "./intro-scene.js?v=20261231v12";
+import { SkyOverlayFX } from "./mouse-trail.js?v=20261231v12";
 
 // Zero-latency WebP Sprite Atlas loader:
 // Downloads all compact thumbnail contact sheets quietly in the background

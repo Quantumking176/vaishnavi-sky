@@ -19,10 +19,10 @@ export const SITE_CONFIG = {
   introSceneMobileUrl: "./assets/intro-scene-mobile.webp",
 
   // Data file containing all photo/video links, timestamps & favorite flags
-  photosJsonUrl: "./data/photos.json?v=20261231v11",
+  photosJsonUrl: "./data/photos.json?v=20261231v12",
 
   // Pre-baked WebP thumbnail sprite atlas for 0 ms instant star hover previews
-  thumbAtlasMetaUrl: "./data/thumbs/meta.json?v=20261231v11",
+  thumbAtlasMetaUrl: "./data/thumbs/meta.json?v=20261231v12",
   thumbAtlasBaseUrl: "./data/thumbs/",
 
   // Background ambient track (automatically plays & drives gentle audio-reactive starlight)

@@ -2,8 +2,8 @@ import {
   buildStarLayout,
   MILKY_WAY_CORE_DIR,
   MILKY_WAY_NORMAL,
-} from "./stars-layout.js?v=20261231v11";
-import { Canvas2DBackend } from "./canvas-fallback.js?v=20261231v11";
+} from "./stars-layout.js?v=20261231v12";
+import { Canvas2DBackend } from "./canvas-fallback.js?v=20261231v12";
 
 // ---------- Minimal column-major mat4 math ----------
 function mat4Perspective(out, fovRad, aspect, near, far) {
@@ -444,7 +444,41 @@ const LINE_FS = `
   }
 `;
 
-// 6. Glowing meteor head sparkle / Wish Bolide corona
+// 6. True 3D Volumetric Comet-Ribbon Meteor Shader (camera-facing world-space quad!)
+const METEOR_VS = `
+  attribute vec3 aPos;
+  attribute vec2 aUv;
+  uniform mat4 uVP;
+  varying vec2 vUv;
+  void main() {
+    vUv = aUv;
+    gl_Position = uVP * vec4(aPos, 1.0);
+  }
+`;
+
+const METEOR_FS = `
+  precision mediump float;
+  varying vec2 vUv;
+  uniform vec3 uColor;
+  uniform float uAlpha;
+  void main() {
+    float x = max(0.0001, clamp(vUv.x, 0.0, 1.0)); // 0 = far tail tip, 1 = blazing head
+    float y = abs(vUv.y); // 0 = spine, 1 = outer edge
+    float taper = max(0.08, pow(x, 0.72));
+    float d = y / taper;
+    if (d > 1.0) discard;
+
+    float core = exp(-d * d * 18.0) * pow(x, 1.65);
+    float plasma = exp(-d * d * 3.8) * pow(x, 1.25) * 0.62;
+    float tipFade = smoothstep(0.0, 0.14, x) * (1.0 - smoothstep(0.97, 1.0, x) * 0.35);
+
+    vec3 col = mix(uColor, vec3(1.0, 0.99, 0.96), clamp(core * 1.15, 0.0, 1.0));
+    float alpha = clamp((core * 1.1 + plasma) * tipFade * uAlpha, 0.0, 1.0);
+    gl_FragColor = vec4(col, alpha);
+  }
+`;
+
+// 7. Glowing meteor head sparkle / Wish Bolide corona
 const HEAD_VS = `
   attribute vec3 aPos;
   uniform mat4 uVP;
@@ -521,6 +555,7 @@ export class SkyEngine {
     this.viewMat = new Float32Array(16);
     this.vpMat = new Float32Array(16);
     this.basis = { rx: 1, ry: 0, rz: 0, ux: 0, uy: 1, uz: 0, fx: 0, fy: 0, fz: -1 };
+    this.camPos = { x: 0, y: 0, z: this.defaultRadius };
 
     this.pointers = new Map();
     this.isDragging = false;
@@ -538,8 +573,11 @@ export class SkyEngine {
     this.nextSoloMeteor = 2.0;
     this.nextShowerAt = 9.0;
     this.nextWishAt = 16.0;
-    this.shootVerts = new Float32Array(4 * 3);
-    this.shootAlphas = new Float32Array([0.0, 0.16, 0.52, 1.0]);
+    this.meteorQuadPos = new Float32Array(6 * 3);
+    this.meteorQuadUv = new Float32Array([
+      0, -1, 1, -1, 1, 1,
+      0, -1, 1,  1, 0, 1,
+    ]);
     this.headVert = new Float32Array(3);
     this.wishRipples = [];
 
@@ -622,6 +660,7 @@ export class SkyEngine {
     this.progStars = createProgram(gl, STAR_VS, STAR_FS);
     this.progNorth = createProgram(gl, NORTH_VS, NORTH_FS);
     this.progLine = createProgram(gl, LINE_VS, LINE_FS);
+    this.progMeteor = createProgram(gl, METEOR_VS, METEOR_FS);
     this.progHead = createProgram(gl, HEAD_VS, HEAD_FS);
 
     this.uNeb = {
@@ -693,6 +732,13 @@ export class SkyEngine {
       uColor: gl.getUniformLocation(this.progLine, "uColor"),
       uOpacity: gl.getUniformLocation(this.progLine, "uOpacity"),
     };
+    this.uMeteor = {
+      aPos: gl.getAttribLocation(this.progMeteor, "aPos"),
+      aUv: gl.getAttribLocation(this.progMeteor, "aUv"),
+      uVP: gl.getUniformLocation(this.progMeteor, "uVP"),
+      uColor: gl.getUniformLocation(this.progMeteor, "uColor"),
+      uAlpha: gl.getUniformLocation(this.progMeteor, "uAlpha"),
+    };
     this.uHead = {
       aPos: gl.getAttribLocation(this.progHead, "aPos"),
       uVP: gl.getUniformLocation(this.progHead, "uVP"),
@@ -734,12 +780,10 @@ export class SkyEngine {
     flAlpha.fill(1.0);
     this.bufFavLineAlpha = this._makeBuffer(flAlpha);
 
-    this.bufShootPos = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.bufShootPos);
-    gl.bufferData(gl.ARRAY_BUFFER, this.shootVerts, gl.DYNAMIC_DRAW);
-    this.bufShootAlpha = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.bufShootAlpha);
-    gl.bufferData(gl.ARRAY_BUFFER, this.shootAlphas, gl.DYNAMIC_DRAW);
+    this.bufMeteorPos = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.bufMeteorPos);
+    gl.bufferData(gl.ARRAY_BUFFER, this.meteorQuadPos, gl.DYNAMIC_DRAW);
+    this.bufMeteorUv = this._makeBuffer(this.meteorQuadUv);
 
     this.bufHead = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, this.bufHead);
@@ -1045,67 +1089,95 @@ export class SkyEngine {
     return best.map((x) => x.i);
   }
 
-  // ---------- Realistic Meteor Shower + Catchable Wish Bolides ----------
+  // ---------- True World-Space 3D Meteor Showers (completely independent of camera rotation!) ----------
+  _makeRandomWorldFrame() {
+    // Pick any random 3D direction across the entire celestial sphere
+    const az = Math.random() * Math.PI * 2;
+    const el = (Math.random() * 2 - 1) * 0.85; // ~-49deg .. +49deg
+    const dx = Math.cos(az) * Math.cos(el);
+    const dy = Math.sin(el);
+    const dz = Math.sin(az) * Math.cos(el);
+
+    // Orthonormal cross-section axes (u, v) fixed in 3D world space
+    const rx = Math.abs(dy) < 0.85 ? 0 : 1;
+    const ry = Math.abs(dy) < 0.85 ? 1 : 0;
+    const rz = 0;
+    let ux = dy * rz - dz * ry;
+    let uy = dz * rx - dx * rz;
+    let uz = dx * ry - dy * rx;
+    const uLen = Math.hypot(ux, uy, uz) || 1;
+    ux /= uLen; uy /= uLen; uz /= uLen;
+    const vx = uy * dz - uz * dy;
+    const vy = uz * dx - ux * dz;
+    const vz = ux * dy - uy * dx;
+
+    return { d: [dx, dy, dz], u: [ux, uy, uz], v: [vx, vy, vz] };
+  }
+
   _spawnMeteor(options = {}) {
     const {
-      radiantAngle = null,
-      dirSign = null,
+      frame = null,
       bolide = false,
       wish = false,
       grandShower = false,
     } = options;
-    const sign = dirSign !== null ? dirSign : (Math.random() < 0.58 ? 1 : -1);
-    const angle = wish
-      ? -0.24 - Math.random() * 0.14
-      : radiantAngle !== null
-        ? radiantAngle + (Math.random() - 0.5) * (grandShower ? 0.045 : 0.16)
-        : -0.28 - Math.random() * 0.42;
 
-    const dist = wish ? 112 : grandShower ? 116 + Math.random() * 68 : 128 + Math.random() * 98;
-    // Start slightly upwind across the whole viewport so big shower meteors sweep cleanly across screen!
-    const lateral = wish
-      ? -sign * (58 + Math.random() * 18)
-      : grandShower
-        ? -sign * (35 + Math.random() * 88) + (Math.random() - 0.5) * 44
-        : (Math.random() - 0.5) * 185;
-    const vertical = wish
-      ? 28 + Math.random() * 18
-      : grandShower
-        ? -14 + Math.random() * 96
-        : 10 + Math.random() * 72;
-    const x = this.cam.tx + this.basis.fx * dist + this.basis.rx * lateral + this.basis.ux * vertical;
-    const y = this.cam.ty + this.basis.fy * dist + this.basis.ry * lateral + this.basis.uy * vertical;
-    const z = this.cam.tz + this.basis.fz * dist + this.basis.rz * lateral + this.basis.uz * vertical;
+    // Every meteor uses a FIXED world-space 3D frame — never camera basis!
+    const f = frame || this._makeRandomWorldFrame();
+    const { d, u, v } = f;
+
+    // Span completely past both ends of the 3D celestial sphere so meteors cross end-to-end
+    const spanHalf = wish ? 195 : grandShower ? 315 : 275;
+    const crossSpreadU = wish ? 36 : grandShower ? 175 : 155;
+    const crossSpreadV = wish ? 32 : grandShower ? 150 : 135;
+
+    const cu = (Math.random() * 2 - 1) * crossSpreadU;
+    const cv = (Math.random() * 2 - 1) * crossSpreadV + (wish ? 18 : 0);
+
+    // Start far behind one horizon edge and fly straight through 3D space to the opposite edge
+    const sx = u[0] * cu + v[0] * cv - d[0] * spanHalf;
+    const sy = u[1] * cu + v[1] * cv - d[1] * spanHalf;
+    const sz = u[2] * cu + v[2] * cv - d[2] * spanHalf;
+
+    // Tiny subtle angular divergence only so streams feel natural yet stay unified in 3D
+    const jit = grandShower ? 0.025 : wish ? 0.0 : 0.04;
+    let dx = d[0] + (Math.random() * 2 - 1) * jit;
+    let dy = d[1] + (Math.random() * 2 - 1) * jit;
+    let dz = d[2] + (Math.random() * 2 - 1) * jit;
+    const dLen = Math.hypot(dx, dy, dz) || 1;
+    dx /= dLen; dy /= dLen; dz /= dLen;
 
     const speed = wish
-      ? 36 + Math.random() * 8
+      ? 56 + Math.random() * 10
       : grandShower
-        ? 112 + Math.random() * 48
+        ? 195 + Math.random() * 68
         : bolide
-          ? 98 + Math.random() * 34
-          : 84 + Math.random() * 58;
-    const ux = this.basis.rx * Math.cos(angle) * sign + this.basis.ux * Math.sin(angle);
-    const uy = this.basis.ry * Math.cos(angle) * sign + this.basis.uy * Math.sin(angle);
-    const uz = this.basis.rz * Math.cos(angle) * sign + this.basis.uz * Math.sin(angle);
+          ? 165 + Math.random() * 52
+          : 135 + Math.random() * 55;
+
+    const totalDist = spanHalf * 2 + (grandShower ? 120 : 80);
+    const life = totalDist / speed;
 
     const hueRoll = Math.random();
     const color = wish
-      ? [1.0, 0.89, 0.58]
+      ? [1.0, 0.89, 0.54]
       : grandShower
-        ? (hueRoll < 0.42 ? [1.0, 0.96, 0.84] : hueRoll < 0.74 ? [0.78, 0.95, 1.0] : [1.0, 0.88, 0.58])
+        ? (hueRoll < 0.42 ? [1.0, 0.96, 0.84] : hueRoll < 0.74 ? [0.76, 0.95, 1.0] : [1.0, 0.88, 0.58])
         : bolide
           ? (hueRoll < 0.5 ? [0.76, 0.96, 1.0] : [1.0, 0.89, 0.66])
           : (hueRoll < 0.62 ? [1.0, 0.97, 0.92] : hueRoll < 0.84 ? [0.8, 0.92, 1.0] : [1.0, 0.86, 0.68]);
 
     this.shooters.push({
-      x, y, z,
-      vx: ux * speed,
-      vy: uy * speed,
-      vz: uz * speed,
+      x: sx, y: sy, z: sz,
+      vx: dx * speed,
+      vy: dy * speed,
+      vz: dz * speed,
       age: 0,
-      life: wish ? 3.5 : grandShower ? 0.92 + Math.random() * 0.48 : bolide ? 0.95 + Math.random() * 0.42 : 0.48 + Math.random() * 0.44,
-      tail: wish ? 42 : grandShower ? 34 + Math.random() * 20 : bolide ? 30 + Math.random() * 14 : 14 + Math.random() * 12,
-      bright: wish ? 1.0 : grandShower ? 0.92 + Math.random() * 0.14 : bolide ? 0.95 : 0.55 + Math.random() * 0.34,
+      life,
+      tail: wish ? 68 : grandShower ? 88 + Math.random() * 48 : bolide ? 62 + Math.random() * 28 : 34 + Math.random() * 24,
+      halfWidth: wish ? 1.85 : grandShower ? 0.95 + Math.random() * 0.65 : bolide ? 0.68 + Math.random() * 0.36 : 0.36 + Math.random() * 0.24,
+      headWorld: wish ? 5.6 : grandShower ? 3.2 + Math.random() * 1.9 : bolide ? 2.4 + Math.random() * 1.1 : 1.3 + Math.random() * 0.6,
+      bright: wish ? 1.0 : grandShower ? 0.94 + Math.random() * 0.14 : bolide ? 0.95 : 0.62 + Math.random() * 0.3,
       color,
       bolide: bolide || wish || grandShower,
       wish,
@@ -1114,55 +1186,54 @@ export class SkyEngine {
   }
 
   _queueMeteorShower() {
-    const count = 4 + Math.floor(Math.random() * 4);
-    const radiantAngle = -0.3 - Math.random() * 0.3;
-    const dirSign = Math.random() < 0.56 ? 1 : -1;
+    const frame = this._makeRandomWorldFrame();
+    const count = 5 + Math.floor(Math.random() * 5);
     let offset = 0;
     for (let i = 0; i < count; i++) {
       this.pendingBursts.push({
         spawnAt: this.elapsed + offset,
-        radiantAngle,
-        dirSign,
-        bolide: i === Math.floor(count / 2) && Math.random() < 0.72,
+        frame,
+        bolide: i === Math.floor(count / 2) && Math.random() < 0.8,
       });
-      offset += 0.18 + Math.random() * 0.52;
+      offset += 0.16 + Math.random() * 0.44;
     }
   }
 
   /**
-   * Triggers a dramatic 5-second grand meteor shower: dozens of big, bright
-   * bolides streaking parallel across the entire sky in ONE single direction!
+   * Triggers a dramatic 5-second grand 3D meteor shower:
+   * picks a brand-new random 3D direction across the sky and launches big,
+   * bright bolides sweeping from one far horizon of the 3D cosmos to the other!
    */
   triggerMeteorShower(durationSec = 5.0) {
     if (this.introMode) return false;
-    const radiantAngle = -0.36;
-    const dirSign = Math.random() < 0.65 ? 1 : -1;
-    // Immediate opening salvo so clicking the button feels instantaneous
-    for (let i = 0; i < 3; i++) {
-      this._spawnMeteor({ radiantAngle, dirSign, bolide: true, grandShower: true });
+    const frame = this._makeRandomWorldFrame();
+    // Immediate opening salvo already staggered slightly into the sky so action starts at once!
+    for (let i = 0; i < 4; i++) {
+      this._spawnMeteor({ frame, bolide: true, grandShower: true });
+      const s = this.shooters[this.shooters.length - 1];
+      const advance = 0.25 + i * 0.22;
+      s.x += s.vx * advance; s.y += s.vy * advance; s.z += s.vz * advance;
+      s.age = advance;
     }
     let t = 0.08;
     while (t < durationSec) {
       this.pendingBursts.push({
         spawnAt: this.elapsed + t,
-        radiantAngle,
-        dirSign,
+        frame,
         bolide: true,
         grandShower: true,
       });
-      // Occasionally pair a second bright meteor right beside it
-      if (Math.random() < 0.38) {
+      if (Math.random() < 0.48) {
         this.pendingBursts.push({
           spawnAt: this.elapsed + t + 0.04,
-          radiantAngle,
-          dirSign,
+          frame,
           bolide: true,
           grandShower: true,
         });
       }
-      t += 0.14 + Math.random() * 0.14;
+      t += 0.13 + Math.random() * 0.14;
     }
-    this.showerActiveUntil = Math.max(this.showerActiveUntil, this.elapsed + durationSec + 0.9);
+    this.showerActiveUntil = Math.max(this.showerActiveUntil, this.elapsed + durationSec + 2.4);
     return true;
   }
 
@@ -1408,6 +1479,7 @@ export class SkyEngine {
     const ex = this.cam.tx + this.cam.radius * sinPhi * Math.sin(effTheta);
     const ey = this.cam.ty + this.cam.radius * Math.cos(effPhi);
     const ez = this.cam.tz + this.cam.radius * sinPhi * Math.cos(effTheta);
+    this.camPos.x = ex; this.camPos.y = ey; this.camPos.z = ez;
 
     const fov = 50 * (Math.PI / 180);
     const aspect = this.width / Math.max(1, this.height);
@@ -1597,60 +1669,82 @@ export class SkyEngine {
     gl.uniform1f(this.uNorth.uPulse, northPulse);
     gl.drawArrays(gl.TRIANGLES, 0, 6);
 
-    // 6. Realistic Meteor Showers + ablation flare + big Wish Bolides
+    // 6. True 3D Volumetric Comet-Ribbon Meteors + distance-scaled glowing heads!
+    const focalPx = this.height * this.dpr * 1.0722;
+    const cxCam = this.camPos.x, cyCam = this.camPos.y, czCam = this.camPos.z;
     for (let i = 0; i < this.shooters.length; i++) {
       const s = this.shooters[i];
       const sp = Math.hypot(s.vx, s.vy, s.vz) || 1;
       const prog = s.age / s.life;
-      const flare = prog < 0.28
-        ? Math.pow(prog / 0.28, 1.3)
-        : Math.pow(Math.max(0, 1 - (prog - 0.28) / 0.72), 1.45);
-      const tailLen = s.tail * (0.5 + 0.65 * Math.sin(Math.min(1, prog * 1.15) * Math.PI));
+      // Smooth full-crossing brightness envelope (stays luminous across the whole sky!)
+      const flare = prog < 0.10
+        ? prog / 0.10
+        : prog > 0.86
+          ? Math.max(0, (1 - prog) / 0.14)
+          : 1.0;
+      if (flare <= 0.01) continue;
+
+      const tailLen = s.tail * (0.72 + 0.35 * Math.sin(Math.min(1, prog) * Math.PI));
       const nx = s.vx / sp, ny = s.vy / sp, nz = s.vz / sp;
+      const tx = s.x - nx * tailLen;
+      const ty = s.y - ny * tailLen;
+      const tz = s.z - nz * tailLen;
 
-      this.shootVerts[0] = s.x - nx * tailLen;
-      this.shootVerts[1] = s.y - ny * tailLen;
-      this.shootVerts[2] = s.z - nz * tailLen;
-      this.shootVerts[3] = s.x - nx * (tailLen * 0.56);
-      this.shootVerts[4] = s.y - ny * (tailLen * 0.56);
-      this.shootVerts[5] = s.z - nz * (tailLen * 0.56);
-      this.shootVerts[6] = s.x - nx * (tailLen * 0.2);
-      this.shootVerts[7] = s.y - ny * (tailLen * 0.2);
-      this.shootVerts[8] = s.z - nz * (tailLen * 0.2);
-      this.shootVerts[9] = s.x;
-      this.shootVerts[10] = s.y;
-      this.shootVerts[11] = s.z;
+      // Billboard side vector perpendicular to BOTH 3D travel direction & camera view ray
+      const mx = (s.x + tx) * 0.5, my = (s.y + ty) * 0.5, mz = (s.z + tz) * 0.5;
+      let vx = cxCam - mx, vy = cyCam - my, vz = czCam - mz;
+      const vLen = Math.hypot(vx, vy, vz) || 1;
+      vx /= vLen; vy /= vLen; vz /= vLen;
 
-      this.shootAlphas[0] = 0.0;
-      this.shootAlphas[1] = flare * s.bright * 0.16;
-      this.shootAlphas[2] = flare * s.bright * 0.52;
-      this.shootAlphas[3] = flare * s.bright;
+      let sideX = ny * vz - nz * vy;
+      let sideY = nz * vx - nx * vz;
+      let sideZ = nx * vy - ny * vx;
+      let sLen = Math.hypot(sideX, sideY, sideZ);
+      if (sLen < 1e-4) {
+        sideX = this.basis.rx; sideY = this.basis.ry; sideZ = this.basis.rz;
+      } else {
+        sideX /= sLen; sideY /= sLen; sideZ /= sLen;
+      }
 
-      gl.useProgram(this.progLine);
-      gl.uniformMatrix4fv(this.uLine.uVP, false, this.vpMat);
-      gl.uniform3f(this.uLine.uColor, s.color[0], s.color[1], s.color[2]);
-      gl.uniform1f(this.uLine.uOpacity, 1.0);
-      gl.bindBuffer(gl.ARRAY_BUFFER, this.bufShootPos);
-      gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.shootVerts);
-      gl.enableVertexAttribArray(this.uLine.aPos);
-      gl.vertexAttribPointer(this.uLine.aPos, 3, gl.FLOAT, false, 0, 0);
-      gl.bindBuffer(gl.ARRAY_BUFFER, this.bufShootAlpha);
-      gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.shootAlphas);
-      gl.enableVertexAttribArray(this.uLine.aAlpha);
-      gl.vertexAttribPointer(this.uLine.aAlpha, 1, gl.FLOAT, false, 0, 0);
-      gl.drawArrays(gl.LINE_STRIP, 0, 4);
+      const hw = s.halfWidth * (0.78 + 0.3 * flare);
+      const wx = sideX * hw, wy = sideY * hw, wz = sideZ * hw;
 
-      this.headVert[0] = s.x; this.headVert[1] = s.y; this.headVert[2] = s.z;
-      gl.useProgram(this.progHead);
-      gl.uniformMatrix4fv(this.uHead.uVP, false, this.vpMat);
-      gl.uniform1f(this.uHead.uSize, (s.wish ? 34.0 : s.bolide ? 17.0 : 9.0) * this.dpr);
-      gl.uniform3f(this.uHead.uColor, s.color[0], s.color[1], s.color[2]);
-      gl.uniform1f(this.uHead.uAlpha, flare * s.bright);
-      gl.bindBuffer(gl.ARRAY_BUFFER, this.bufHead);
-      gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.headVert);
-      gl.enableVertexAttribArray(this.uHead.aPos);
-      gl.vertexAttribPointer(this.uHead.aPos, 3, gl.FLOAT, false, 0, 0);
-      gl.drawArrays(gl.POINTS, 0, 1);
+      const q = this.meteorQuadPos;
+      // Tri 1: tail-, head-, head+   Tri 2: tail-, head+, tail+
+      q[0]  = tx - wx; q[1]  = ty - wy; q[2]  = tz - wz;
+      q[3]  = s.x - wx; q[4]  = s.y - wy; q[5]  = s.z - wz;
+      q[6]  = s.x + wx; q[7]  = s.y + wy; q[8]  = s.z + wz;
+      q[9]  = tx - wx; q[10] = ty - wy; q[11] = tz - wz;
+      q[12] = s.x + wx; q[13] = s.y + wy; q[14] = s.z + wz;
+      q[15] = tx + wx; q[16] = ty + wy; q[17] = tz + wz;
+
+      gl.useProgram(this.progMeteor);
+      gl.uniformMatrix4fv(this.uMeteor.uVP, false, this.vpMat);
+      gl.uniform3f(this.uMeteor.uColor, s.color[0], s.color[1], s.color[2]);
+      gl.uniform1f(this.uMeteor.uAlpha, flare * s.bright);
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.bufMeteorPos);
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, q);
+      gl.enableVertexAttribArray(this.uMeteor.aPos);
+      gl.vertexAttribPointer(this.uMeteor.aPos, 3, gl.FLOAT, false, 0, 0);
+      this._bindAttrib(this.bufMeteorUv, this.uMeteor.aUv, 2);
+      gl.drawArrays(gl.TRIANGLES, 0, 6);
+
+      // Perspective-scaled glowing incandescent meteor head!
+      const hcw = this.vpMat[3] * s.x + this.vpMat[7] * s.y + this.vpMat[11] * s.z + this.vpMat[15];
+      if (hcw > 2.0) {
+        const headPx = clamp((s.headWorld * 2.0 * focalPx) / hcw, 6.0 * this.dpr, (s.wish ? 72 : 48) * this.dpr);
+        this.headVert[0] = s.x; this.headVert[1] = s.y; this.headVert[2] = s.z;
+        gl.useProgram(this.progHead);
+        gl.uniformMatrix4fv(this.uHead.uVP, false, this.vpMat);
+        gl.uniform1f(this.uHead.uSize, headPx);
+        gl.uniform3f(this.uHead.uColor, s.color[0], s.color[1], s.color[2]);
+        gl.uniform1f(this.uHead.uAlpha, flare * s.bright);
+        gl.bindBuffer(gl.ARRAY_BUFFER, this.bufHead);
+        gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.headVert);
+        gl.enableVertexAttribArray(this.uHead.aPos);
+        gl.vertexAttribPointer(this.uHead.aPos, 3, gl.FLOAT, false, 0, 0);
+        gl.drawArrays(gl.POINTS, 0, 1);
+      }
     }
   }
 }

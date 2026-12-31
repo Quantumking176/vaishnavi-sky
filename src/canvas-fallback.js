@@ -1,4 +1,4 @@
-import { MILKY_WAY_CORE_DIR, MILKY_WAY_NORMAL } from "./stars-layout.js?v=20261231v11";
+import { MILKY_WAY_CORE_DIR, MILKY_WAY_NORMAL } from "./stars-layout.js?v=20261231v12";
 
 /**
  * Ultra-fast Canvas 2D fallback renderer (60 FPS even on mobile WebView!):
@@ -373,48 +373,80 @@ export class Canvas2DBackend {
       this._drawNorthStar(ctx, nx, ny, scale, pulse, t);
     }
 
-    // 7. Realistic Meteor Showers + lingering vapor trains + big Wish Bolides
+    // 7. True 3D perspective-scaled tapered meteor ribbons (independent of camera rotation!)
     if (state.shooters.length) {
-      ctx.lineCap = "round";
+      const focal = h * 1.0722;
       for (const s of state.shooters) {
         const sp = Math.hypot(s.vx, s.vy, s.vz) || 1;
         const prog = s.age / s.life;
-        const flare = prog < 0.28
-          ? Math.pow(prog / 0.28, 1.3)
-          : Math.pow(Math.max(0, 1 - (prog - 0.28) / 0.72), 1.45);
-        const tailLen = s.tail * (0.5 + 0.65 * Math.sin(Math.min(1, prog * 1.15) * Math.PI));
-        const tx = s.x - (s.vx / sp) * tailLen;
-        const ty = s.y - (s.vy / sp) * tailLen;
-        const tz = s.z - (s.vz / sp) * tailLen;
-        const cw1 = vp[3] * tx + vp[7] * ty + vp[11] * tz + vp[15];
+        const flare = prog < 0.10
+          ? prog / 0.10
+          : prog > 0.86
+            ? Math.max(0, (1 - prog) / 0.14)
+            : 1.0;
+        if (flare <= 0.01) continue;
+
+        const tailLen = s.tail * (0.72 + 0.35 * Math.sin(Math.min(1, prog) * Math.PI));
+        let tx = s.x - (s.vx / sp) * tailLen;
+        let ty = s.y - (s.vy / sp) * tailLen;
+        let tz = s.z - (s.vz / sp) * tailLen;
+
+        // Clip tail safely against near plane so meteors passing RIGHT by the camera never invert!
         const cw2 = vp[3] * s.x + vp[7] * s.y + vp[11] * s.z + vp[15];
-        if (cw1 <= 1 || cw2 <= 1) continue;
+        if (cw2 <= 2.5) continue;
+        let cw1 = vp[3] * tx + vp[7] * ty + vp[11] * tz + vp[15];
+        if (cw1 <= 2.5) {
+          const frac = (cw2 - 2.5) / Math.max(0.001, cw2 - cw1);
+          tx = s.x + (tx - s.x) * Math.max(0, Math.min(1, frac));
+          ty = s.y + (ty - s.y) * Math.max(0, Math.min(1, frac));
+          tz = s.z + (tz - s.z) * Math.max(0, Math.min(1, frac));
+          cw1 = 2.5;
+        }
+
         const x1 = ((vp[0] * tx + vp[4] * ty + vp[8] * tz + vp[12]) / cw1 * 0.5 + 0.5) * w;
         const y1 = (1 - ((vp[1] * tx + vp[5] * ty + vp[9] * tz + vp[13]) / cw1 * 0.5 + 0.5)) * h;
         const x2 = ((vp[0] * s.x + vp[4] * s.y + vp[8] * s.z + vp[12]) / cw2 * 0.5 + 0.5) * w;
         const y2 = (1 - ((vp[1] * s.x + vp[5] * s.y + vp[9] * s.z + vp[13]) / cw2 * 0.5 + 0.5)) * h;
 
+        const dx = x2 - x1, dy = y2 - y1;
+        const segLen = Math.hypot(dx, dy);
+        if (segLen < 1.5) continue;
+        const px = -dy / segLen, py = dx / segLen;
+
+        // Perspective-scaled half-width in screen pixels (bigger when close in 3D!)
+        const hwOuter = Math.max(1.2, Math.min(20, ((s.halfWidth || 0.7) * 1.65 * focal) / cw2));
+        const hwCore = Math.max(0.55, hwOuter * 0.34);
+
         const r = Math.round(s.color[0] * 255);
         const g = Math.round(s.color[1] * 255);
         const b = Math.round(s.color[2] * 255);
 
-        ctx.globalAlpha = flare * s.bright * 0.42;
-        ctx.strokeStyle = `rgb(${r}, ${g}, ${b})`;
-        ctx.lineWidth = s.wish ? 6.5 : s.bolide ? 3.8 : 2.0;
+        // Single continuous tapered plasma wedge (zero joints, zero dots!)
+        const wg = ctx.createLinearGradient(x1, y1, x2, y2);
+        wg.addColorStop(0.0, `rgba(${r}, ${g}, ${b}, 0)`);
+        wg.addColorStop(0.55, `rgba(${r}, ${g}, ${b}, ${(flare * s.bright * 0.28).toFixed(3)})`);
+        wg.addColorStop(1.0, `rgba(${r}, ${g}, ${b}, ${(flare * s.bright * 0.68).toFixed(3)})`);
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = wg;
         ctx.beginPath();
         ctx.moveTo(x1, y1);
-        ctx.lineTo(x2, y2);
-        ctx.stroke();
+        ctx.lineTo(x2 + px * hwOuter, y2 + py * hwOuter);
+        ctx.lineTo(x2 - px * hwOuter, y2 - py * hwOuter);
+        ctx.closePath();
+        ctx.fill();
 
-        ctx.globalAlpha = flare * s.bright;
-        ctx.strokeStyle = "#fffdf6";
-        ctx.lineWidth = s.wish ? 2.4 : s.bolide ? 1.6 : 1.0;
+        const cg = ctx.createLinearGradient(x1, y1, x2, y2);
+        cg.addColorStop(0.25, `rgba(${r}, ${g}, ${b}, 0)`);
+        cg.addColorStop(1.0, `rgba(255, 254, 248, ${(flare * s.bright).toFixed(3)})`);
+        ctx.fillStyle = cg;
         ctx.beginPath();
-        ctx.moveTo(x1 + (x2 - x1) * 0.45, y1 + (y2 - y1) * 0.45);
-        ctx.lineTo(x2, y2);
-        ctx.stroke();
+        ctx.moveTo(x1 + dx * 0.25, y1 + dy * 0.25);
+        ctx.lineTo(x2 + px * hwCore, y2 + py * hwCore);
+        ctx.lineTo(x2 - px * hwCore, y2 - py * hwCore);
+        ctx.closePath();
+        ctx.fill();
 
-        const headR = (s.wish ? 28 : s.bolide ? 15 : 7) * (0.75 + 0.35 * flare);
+        const headR = Math.max(8, Math.min(58, ((s.headWorld || 2.8) * 2.2 * focal) / cw2)) * (0.85 + 0.2 * flare);
         ctx.globalAlpha = Math.min(1, flare * s.bright);
         ctx.drawImage(s.wish ? this.sprites.favGold : this.sprites.pearl, x2 - headR * 0.5, y2 - headR * 0.5, headR, headR);
       }
