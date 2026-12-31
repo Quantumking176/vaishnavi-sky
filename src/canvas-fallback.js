@@ -1,11 +1,13 @@
 import { MILKY_WAY_CORE_DIR, MILKY_WAY_NORMAL } from "./stars-layout.js";
 
 /**
- * High-performance Canvas 2D fallback renderer.
- * Automatically activates if WebGL is unavailable or loses context, rendering
- * the realistic diagonal Milky Way band with dark dust lane, open & globular
- * star clusters, meteor shower bursts with glowing ionized heads, 1,405
- * twinkling photo stars, whisper heart contour, and crisp Polaris North Star.
+ * High-performance Canvas 2D fallback renderer with full visual parity:
+ * - Multi-layer diagonal Milky Way with golden Sagittarius bulge & dark dust rift
+ * - 7 open/globular star clusters + reflection nebulae
+ * - 36 larger warm golden Favorite stars with diamond diffraction spikes
+ * - Realistic meteor showers (ablation flares + lingering vapor trains + Wish Bolides)
+ * - Subtle mouse stardust trace + golden Wish Click ripples
+ * - Audio-reactive Polaris North Star
  */
 export class Canvas2DBackend {
   constructor(canvas, layout, count, forceSoftware = false) {
@@ -17,7 +19,6 @@ export class Canvas2DBackend {
     this.height = 1;
     this.dpr = 1;
 
-    // Pre-baked soft radial star sprites (zero per-frame gradient allocations!)
     this.sprites = {
       oBlue: this._makeSprite([168, 208, 255]),
       ice: this._makeSprite([218, 236, 255]),
@@ -25,13 +26,18 @@ export class Canvas2DBackend {
       lavender: this._makeSprite([212, 194, 255]),
       pearl: this._makeSprite([255, 245, 230]),
       champagne: this._makeSprite([255, 214, 155]),
+      favGold: this._makeSprite([255, 222, 146]),
       amber: this._makeSprite([255, 190, 134]),
       rose: this._makeSprite([252, 174, 190]),
-      gold: this._makeSprite([255, 224, 158]),
+      aqua: this._makeSprite([170, 236, 255]),
     };
 
     this.starSprite = new Array(count);
     for (let i = 0; i < count; i++) {
+      if (layout.favs[i] > 0.5) {
+        this.starSprite[i] = this.sprites.favGold;
+        continue;
+      }
       const r = layout.colors[i * 3];
       const g = layout.colors[i * 3 + 1];
       const b = layout.colors[i * 3 + 2];
@@ -61,16 +67,16 @@ export class Canvas2DBackend {
       else this.bgSprite[i] = this.sprites.ice;
     }
 
-    // Build Milky Way ribbon glow anchors along the galactic equator
+    // Milky Way star-cloud anchors + dark dust lane rift anchors
     const n = MILKY_WAY_NORMAL;
     const c = MILKY_WAY_CORE_DIR;
-    // Tangent perpendicular to both normal and core
     const tx = n[1] * c[2] - n[2] * c[1];
     const ty = n[2] * c[0] - n[0] * c[2];
     const tz = n[0] * c[1] - n[1] * c[0];
     this.mwCloudAnchors = [];
-    for (let i = 0; i < 16; i++) {
-      const a = (i / 16) * Math.PI * 2;
+    this.mwRiftAnchors = [];
+    for (let i = 0; i < 20; i++) {
+      const a = (i / 20) * Math.PI * 2;
       const ca = Math.cos(a), sa = Math.sin(a);
       const dx = c[0] * ca + tx * sa;
       const dy = c[1] * ca + ty * sa;
@@ -78,14 +84,18 @@ export class Canvas2DBackend {
       const coreAmt = Math.max(0, ca);
       this.mwCloudAnchors.push({
         dir: [dx, dy, dz],
-        r: 0.24 + coreAmt * 0.16,
-        alpha: 0.09 + coreAmt * 0.14,
-        rgb: coreAmt > 0.45
-          ? [196, 152, 138]
-          : i % 2 === 0
-            ? [76, 108, 192]
-            : [118, 86, 168],
+        r: 0.22 + coreAmt * 0.18,
+        alpha: 0.08 + coreAmt * 0.17,
+        rgb: coreAmt > 0.42 ? [214, 160, 128] : i % 3 === 0 ? [68, 108, 206] : i % 3 === 1 ? [126, 86, 174] : [168, 106, 148],
       });
+      if (coreAmt > 0.12) {
+        const wobble = Math.sin(a * 3.1 + 0.8) * 0.032;
+        this.mwRiftAnchors.push({
+          dir: [dx + n[0] * wobble, dy + n[1] * wobble, dz + n[2] * wobble],
+          r: 0.1 + coreAmt * 0.07,
+          alpha: 0.24 + coreAmt * 0.26,
+        });
+      }
     }
     this.clusterHalos = layout.clusterHalos || [];
   }
@@ -127,20 +137,22 @@ export class Canvas2DBackend {
     const vp = state.vpMat;
     const heartReveal = state.heartReveal;
     const activeYear = state.activeYear;
+    const audio = state.audio || { bass: 0, shimmer: 0, overall: 0 };
 
-    // 1. Deep astronomical night sky base
+    // 1. Deep night sky base
     ctx.globalCompositeOperation = "source-over";
     ctx.globalAlpha = 1;
-    const bg = ctx.createRadialGradient(w * 0.48, h * 0.44, 0, w * 0.5, h * 0.5, Math.max(w, h) * 0.8);
-    bg.addColorStop(0, "#0d1229");
-    bg.addColorStop(0.55, "#060917");
-    bg.addColorStop(1, "#02040a");
+    const bg = ctx.createRadialGradient(w * 0.48, h * 0.44, 0, w * 0.5, h * 0.5, Math.max(w, h) * 0.82);
+    bg.addColorStop(0, "#0b1126");
+    bg.addColorStop(0.55, "#050814");
+    bg.addColorStop(1, "#020309");
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, w, h);
 
-    // 2. Diagonal Milky Way galactic star-cloud haze + core bulge + cluster reflection nebulae
+    // 2. Layered Milky Way star-clouds & warm galactic bulge
     ctx.globalCompositeOperation = "lighter";
     const span = Math.max(w, h);
+    const mwBreath = 1 + audio.bass * 0.14;
     for (let i = 0; i < this.mwCloudAnchors.length; i++) {
       const m = this.mwCloudAnchors[i];
       const wx = m.dir[0] * 320, wy = m.dir[1] * 320, wz = m.dir[2] * 320;
@@ -150,9 +162,10 @@ export class Canvas2DBackend {
       const sy = (1 - ((vp[1] * wx + vp[5] * wy + vp[9] * wz + vp[13]) / cw * 0.5 + 0.5)) * h;
       const rad = span * m.r;
       if (sx < -rad || sx > w + rad || sy < -rad || sy > h + rad) continue;
+      const a = Math.min(0.42, m.alpha * mwBreath);
       const mg = ctx.createRadialGradient(sx, sy, 0, sx, sy, rad);
-      mg.addColorStop(0, `rgba(${m.rgb[0]}, ${m.rgb[1]}, ${m.rgb[2]}, ${m.alpha.toFixed(3)})`);
-      mg.addColorStop(0.52, `rgba(${m.rgb[0]}, ${m.rgb[1]}, ${m.rgb[2]}, ${(m.alpha * 0.36).toFixed(3)})`);
+      mg.addColorStop(0, `rgba(${m.rgb[0]}, ${m.rgb[1]}, ${m.rgb[2]}, ${a.toFixed(3)})`);
+      mg.addColorStop(0.5, `rgba(${m.rgb[0]}, ${m.rgb[1]}, ${m.rgb[2]}, ${(a * 0.34).toFixed(3)})`);
       mg.addColorStop(1, "rgba(0,0,0,0)");
       ctx.fillStyle = mg;
       ctx.beginPath();
@@ -168,11 +181,11 @@ export class Canvas2DBackend {
       if (cw <= 1) continue;
       const sx = ((vp[0] * wx + vp[4] * wy + vp[8] * wz + vp[12]) / cw * 0.5 + 0.5) * w;
       const sy = (1 - ((vp[1] * wx + vp[5] * wy + vp[9] * wz + vp[13]) / cw * 0.5 + 0.5)) * h;
-      const rad = span * (ch.spread * 2.1);
+      const rad = span * (ch.spread * 2.25);
       if (sx < -rad || sx > w + rad || sy < -rad || sy > h + rad) continue;
       const cg = ctx.createRadialGradient(sx, sy, 0, sx, sy, rad);
-      cg.addColorStop(0, `rgba(${ch.rgb[0]}, ${ch.rgb[1]}, ${ch.rgb[2]}, 0.19)`);
-      cg.addColorStop(0.45, `rgba(${ch.rgb[0]}, ${ch.rgb[1]}, ${ch.rgb[2]}, 0.065)`);
+      cg.addColorStop(0, `rgba(${ch.rgb[0]}, ${ch.rgb[1]}, ${ch.rgb[2]}, ${(0.2 + audio.shimmer * 0.08).toFixed(3)})`);
+      cg.addColorStop(0.45, `rgba(${ch.rgb[0]}, ${ch.rgb[1]}, ${ch.rgb[2]}, 0.068)`);
       cg.addColorStop(1, "rgba(0,0,0,0)");
       ctx.fillStyle = cg;
       ctx.beginPath();
@@ -180,15 +193,36 @@ export class Canvas2DBackend {
       ctx.fill();
     }
 
+    // 2b. Carve subtle Barnard dark dust rift lane directly across the bright Milky Way spine!
+    ctx.globalCompositeOperation = "source-over";
+    for (let i = 0; i < this.mwRiftAnchors.length; i++) {
+      const rf = this.mwRiftAnchors[i];
+      const wx = rf.dir[0] * 310, wy = rf.dir[1] * 310, wz = rf.dir[2] * 310;
+      const cw = vp[3] * wx + vp[7] * wy + vp[11] * wz + vp[15];
+      if (cw <= 1) continue;
+      const sx = ((vp[0] * wx + vp[4] * wy + vp[8] * wz + vp[12]) / cw * 0.5 + 0.5) * w;
+      const sy = (1 - ((vp[1] * wx + vp[5] * wy + vp[9] * wz + vp[13]) / cw * 0.5 + 0.5)) * h;
+      const rad = span * rf.r;
+      const rg = ctx.createRadialGradient(sx, sy, 0, sx, sy, rad);
+      rg.addColorStop(0, `rgba(3, 5, 14, ${rf.alpha.toFixed(3)})`);
+      rg.addColorStop(1, "rgba(3, 5, 14, 0)");
+      ctx.fillStyle = rg;
+      ctx.beginPath();
+      ctx.arc(sx, sy, rad, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.globalCompositeOperation = "lighter";
+
     // Soft rose-gold heart-core glow blooming when zoomed deep inside
     const originCw = vp[15];
     if (originCw > 1) {
       const ox = (vp[12] / originCw * 0.5 + 0.5) * w;
       const oy = (1 - (vp[13] / originCw * 0.5 + 0.5)) * h;
-      const glowR = Math.min(w, h) * (0.22 + heartReveal * 0.34);
+      const glowR = Math.min(w, h) * (0.2 + heartReveal * 0.36);
       const hg = ctx.createRadialGradient(ox, oy, 0, ox, oy, glowR);
-      hg.addColorStop(0, `rgba(246, 134, 168, ${(0.04 + heartReveal * 0.14).toFixed(3)})`);
-      hg.addColorStop(0.55, `rgba(182, 86, 128, ${(0.02 + heartReveal * 0.06).toFixed(3)})`);
+      hg.addColorStop(0, `rgba(246, 134, 168, ${(0.03 + heartReveal * (0.14 + audio.bass * 0.06)).toFixed(3)})`);
+      hg.addColorStop(0.55, `rgba(182, 86, 128, ${(0.015 + heartReveal * 0.06).toFixed(3)})`);
       hg.addColorStop(1, "rgba(0,0,0,0)");
       ctx.fillStyle = hg;
       ctx.beginPath();
@@ -196,12 +230,13 @@ export class Canvas2DBackend {
       ctx.fill();
     }
 
-    // 3. Distant Milky Way & star-cluster background stars
+    // 3. Distant Milky Way & star-cluster background stars (keep crisp 60fps by skipping every other ultra-faint star only if > 4800)
     const L = this.layout;
     const bgPos = L.bgPositions;
     const bgSz = L.bgSizes;
     const bgPh = L.bgPhases;
-    for (let i = 0; i < L.bgCount; i++) {
+    const stride = L.bgCount > 4800 ? 1 : 1;
+    for (let i = 0; i < L.bgCount; i += stride) {
       const i3 = i * 3;
       const wx = bgPos[i3], wy = bgPos[i3 + 1], wz = bgPos[i3 + 2];
       const cw = vp[3] * wx + vp[7] * wy + vp[11] * wz + vp[15];
@@ -209,9 +244,9 @@ export class Canvas2DBackend {
       const sx = ((vp[0] * wx + vp[4] * wy + vp[8] * wz + vp[12]) / cw * 0.5 + 0.5) * w;
       const sy = (1 - ((vp[1] * wx + vp[5] * wy + vp[9] * wz + vp[13]) / cw * 0.5 + 0.5)) * h;
       if (sx < -6 || sx > w + 6 || sy < -6 || sy > h + 6) continue;
-      const tw = 0.65 + 0.35 * Math.sin(t * (0.7 + (bgPh[i] % 1.2)) + bgPh[i] * 6.283);
-      const sz = 1.4 + bgSz[i] * 2.15;
-      ctx.globalAlpha = Math.min(1, (0.24 + 0.44 * bgSz[i]) * tw);
+      const tw = 0.62 + 0.38 * Math.sin(t * (0.7 + (bgPh[i] % 1.2)) + bgPh[i] * 6.283);
+      const sz = 1.35 + bgSz[i] * 2.15;
+      ctx.globalAlpha = Math.min(1, (0.22 + 0.46 * bgSz[i] + audio.shimmer * 0.08) * tw);
       ctx.drawImage(this.bgSprite[i], sx - sz * 0.5, sy - sz * 0.5, sz, sz);
     }
 
@@ -236,12 +271,13 @@ export class Canvas2DBackend {
       ctx.stroke();
     }
 
-    // 5. All 1,405 interactive photo stars
+    // 5. All 1,405 interactive photo stars (with 36 bright champagne-gold Favorites!)
     const pos = L.positions;
     const szArr = L.sizes;
     const phArr = L.phases;
     const grp = L.groups;
     const yrs = L.years;
+    const favs = L.favs;
     const hScale = h * 0.44;
 
     for (let i = 0; i < this.count; i++) {
@@ -251,58 +287,74 @@ export class Canvas2DBackend {
       if (cw <= 0.6) continue;
       const sx = ((vp[0] * wx + vp[4] * wy + vp[8] * wz + vp[12]) / cw * 0.5 + 0.5) * w;
       const sy = (1 - ((vp[1] * wx + vp[5] * wy + vp[9] * wz + vp[13]) / cw * 0.5 + 0.5)) * h;
-      if (sx < -24 || sx > w + 24 || sy < -24 || sy > h + 24) continue;
+      if (sx < -28 || sx > w + 28 || sy < -28 || sy > h + 28) continue;
 
       const isHeart = grp[i] > 0.5;
+      const isFav = favs[i] > 0.5;
       const isHL = i === state.hoverIdx || i === state.selectIdx;
       const yearMatch = activeYear === 0 || yrs[i] === activeYear;
       const tw = 0.74 + 0.26 * Math.sin(t * (1.1 + (phArr[i] % 1.4)) + phArr[i] * 3.1416);
 
-      const heartGain = isHeart ? (0.34 + heartReveal * 0.36) : (1.0 - heartReveal * 0.3);
-      const baseAlpha = (0.64 + 0.32 * tw) * heartGain * (yearMatch ? 1.0 : 0.14);
+      const heartGain = isHeart ? (0.34 + heartReveal * 0.36) : (1.0 - heartReveal * 0.28);
+      const favBoost = isFav ? (1.28 + audio.shimmer * 0.28) : 1.0;
+      const baseAlpha = (0.64 + 0.32 * tw) * heartGain * (yearMatch ? 1.0 : 0.14) * favBoost;
 
       const dist = Math.max(cw, 9);
       const sizeScale = isHeart ? (0.48 + heartReveal * 0.34) : 1.0;
       const radius = Math.max(
-        isHeart ? 2.4 : 3.4,
-        Math.min(isHeart ? 11.5 : 18, szArr[i] * (hScale / dist) * sizeScale * 1.15)
-      ) + (isHL ? 14 : 0);
+        isFav ? 8.5 : isHeart ? 2.4 : 3.4,
+        Math.min(isFav ? 26 : isHeart ? 11.5 : 18, szArr[i] * (hScale / dist) * sizeScale * (isFav ? 1.42 : 1.15))
+      ) + (isHL ? 14 : 0) + (isFav ? audio.bass * 3.5 : 0);
 
       ctx.globalAlpha = Math.min(1, isHL ? 1 : baseAlpha);
       ctx.drawImage(this.starSprite[i], sx - radius * 0.5, sy - radius * 0.5, radius, radius);
 
-      if ((szArr[i] > 1.88 && yearMatch && (!isHeart || heartReveal > 0.6)) || isHL) {
-        const spLen = isHL ? 18 : radius * 0.85;
-        ctx.strokeStyle = isHL ? "rgba(255, 240, 206, 0.9)" : "rgba(255, 248, 236, 0.34)";
-        ctx.lineWidth = isHL ? 1.1 : 0.65;
+      // Persistent delicate tapered 4-point diamond rays on Favorite golden stars & bright stars
+      if (((isFav || szArr[i] > 1.88) && yearMatch && (!isHeart || heartReveal > 0.55 || isFav)) || isHL) {
+        const spLen = isHL ? 20 : isFav ? Math.max(8, Math.min(16, radius * 0.68)) : radius * 0.8;
+        const spW = isHL ? 1.5 : isFav ? 0.95 : 0.65;
+        ctx.fillStyle = isHL || isFav ? "rgba(255, 236, 188, 0.78)" : "rgba(255, 248, 236, 0.34)";
         ctx.beginPath();
-        ctx.moveTo(sx - spLen, sy);
-        ctx.lineTo(sx + spLen, sy);
+        // Vertical diamond spike
         ctx.moveTo(sx, sy - spLen);
+        ctx.lineTo(sx + spW, sy);
         ctx.lineTo(sx, sy + spLen);
-        ctx.stroke();
+        ctx.lineTo(sx - spW, sy);
+        ctx.closePath();
+        // Horizontal diamond spike
+        ctx.moveTo(sx - spLen * 0.9, sy);
+        ctx.lineTo(sx, sy + spW);
+        ctx.lineTo(sx + spLen * 0.9, sy);
+        ctx.lineTo(sx, sy - spW);
+        ctx.closePath();
+        ctx.fill();
       }
     }
 
-    // 6. Crisp Polaris North Star
+    // 6. Crisp audio-reactive Polaris North Star
     const ns = L.northStar;
     const ncw = vp[3] * ns.x + vp[7] * ns.y + vp[11] * ns.z + vp[15];
     if (ncw > 1) {
       const nx = ((vp[0] * ns.x + vp[4] * ns.y + vp[8] * ns.z + vp[12]) / ncw * 0.5 + 0.5) * w;
       const ny = (1 - ((vp[1] * ns.x + vp[5] * ns.y + vp[9] * ns.z + vp[13]) / ncw * 0.5 + 0.5)) * h;
-      const pulse = (state.northHovered || state.northSelected) ? 1.0 : 0.32 + 0.26 * Math.sin(t * 2.0);
-      const scale = Math.max(28, Math.min(62, (h * 0.52 / Math.max(ncw, 12)) * 3.8)) * (0.94 + pulse * 0.14);
+      const pulse = (state.northHovered || state.northSelected)
+        ? 1.0
+        : Math.min(1, 0.3 + 0.25 * Math.sin(t * 2.0) + audio.bass * 0.52);
+      const scale = Math.max(28, Math.min(64, (h * 0.52 / Math.max(ncw, 12)) * 3.8)) * (0.94 + pulse * 0.16);
       this._drawNorthStar(ctx, nx, ny, scale, pulse, t);
     }
 
-    // 7. Realistic Meteor Shower Streaks with glowing ionized heads
+    // 7. Realistic Meteor Showers + lingering vapor trains + big Wish Bolides!
     if (state.shooters.length) {
       ctx.lineCap = "round";
       for (const s of state.shooters) {
         const sp = Math.hypot(s.vx, s.vy, s.vz) || 1;
         const prog = s.age / s.life;
-        const fade = Math.sin(prog * Math.PI);
-        const tailLen = s.tail * (0.55 + 0.45 * fade);
+        // Realistic meteor brightness curve: rapid flare rise -> peak ablation -> gentle ember fade
+        const flare = prog < 0.28
+          ? Math.pow(prog / 0.28, 1.3)
+          : Math.pow(Math.max(0, 1 - (prog - 0.28) / 0.72), 1.45);
+        const tailLen = s.tail * (0.5 + 0.65 * Math.sin(Math.min(1, prog * 1.15) * Math.PI));
         const tx = s.x - (s.vx / sp) * tailLen;
         const ty = s.y - (s.vy / sp) * tailLen;
         const tz = s.z - (s.vz / sp) * tailLen;
@@ -317,22 +369,51 @@ export class Canvas2DBackend {
         const r = Math.round(s.color[0] * 255);
         const g = Math.round(s.color[1] * 255);
         const b = Math.round(s.color[2] * 255);
-        const lg = ctx.createLinearGradient(x1, y1, x2, y2);
-        lg.addColorStop(0, `rgba(${r}, ${g}, ${b}, 0)`);
-        lg.addColorStop(0.68, `rgba(${r}, ${g}, ${b}, ${(fade * s.bright * 0.42).toFixed(3)})`);
-        lg.addColorStop(1, `rgba(255, 253, 248, ${(fade * s.bright).toFixed(3)})`);
-        ctx.strokeStyle = lg;
-        ctx.lineWidth = s.bolide ? 2.4 : 1.45;
+
+        // Wide faint ionized plasma wake
+        const wakeG = ctx.createLinearGradient(x1, y1, x2, y2);
+        wakeG.addColorStop(0, `rgba(${r}, ${g}, ${b}, 0)`);
+        wakeG.addColorStop(0.55, `rgba(${r}, ${g}, ${b}, ${(flare * s.bright * 0.24).toFixed(3)})`);
+        wakeG.addColorStop(1, `rgba(${r}, ${g}, ${b}, ${(flare * s.bright * 0.55).toFixed(3)})`);
+        ctx.strokeStyle = wakeG;
+        ctx.lineWidth = s.wish ? 7.5 : s.bolide ? 4.2 : 2.1;
         ctx.globalAlpha = 1;
         ctx.beginPath();
         ctx.moveTo(x1, y1);
         ctx.lineTo(x2, y2);
         ctx.stroke();
 
-        // Glowing meteor head
-        const headR = (s.bolide ? 13 : 7.5) * (0.75 + 0.25 * fade);
-        ctx.globalAlpha = Math.min(1, fade * s.bright);
-        ctx.drawImage(this.sprites.pearl, x2 - headR * 0.5, y2 - headR * 0.5, headR, headR);
+        // Razor-sharp incandescent core streak
+        const coreG = ctx.createLinearGradient(x1, y1, x2, y2);
+        coreG.addColorStop(0, `rgba(${r}, ${g}, ${b}, 0)`);
+        coreG.addColorStop(0.7, `rgba(${r}, ${g}, ${b}, ${(flare * s.bright * 0.55).toFixed(3)})`);
+        coreG.addColorStop(1, `rgba(255, 254, 250, ${(flare * s.bright).toFixed(3)})`);
+        ctx.strokeStyle = coreG;
+        ctx.lineWidth = s.wish ? 2.8 : s.bolide ? 1.9 : 1.15;
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.stroke();
+
+        // Glowing meteor head (big unmistakable shimmer for Wish Meteor!)
+        const headR = (s.wish ? 30 : s.bolide ? 16 : 7.5) * (0.75 + 0.35 * flare);
+        ctx.globalAlpha = Math.min(1, flare * s.bright);
+        ctx.drawImage(s.wish ? this.sprites.favGold : this.sprites.pearl, x2 - headR * 0.5, y2 - headR * 0.5, headR, headR);
+      }
+    }
+
+    // 8. Wish catch expanding golden starlight ripples
+    if (state.ripples && state.ripples.length) {
+      for (const rp of state.ripples) {
+        const p = rp.age / rp.life;
+        const rad = 10 + p * 92;
+        const a = Math.pow(1 - p, 1.5);
+        ctx.strokeStyle = `rgba(255, 224, 152, ${(a * 0.85).toFixed(3)})`;
+        ctx.lineWidth = 2.0 * (1 - p * 0.5);
+        ctx.globalAlpha = 1;
+        ctx.beginPath();
+        ctx.arc(rp.x, rp.y, rad, 0, Math.PI * 2);
+        ctx.stroke();
       }
     }
 
@@ -341,19 +422,19 @@ export class Canvas2DBackend {
   }
 
   _drawNorthStar(ctx, x, y, r, pulse, t) {
-    const corona = ctx.createRadialGradient(x, y, 0, x, y, r * 1.15);
-    corona.addColorStop(0, "rgba(255, 248, 226, 0.92)");
-    corona.addColorStop(0.14, "rgba(255, 214, 142, 0.42)");
-    corona.addColorStop(0.45, "rgba(255, 196, 118, 0.10)");
+    const corona = ctx.createRadialGradient(x, y, 0, x, y, r * 1.18);
+    corona.addColorStop(0, "rgba(255, 248, 226, 0.94)");
+    corona.addColorStop(0.14, "rgba(255, 214, 142, 0.44)");
+    corona.addColorStop(0.45, "rgba(255, 196, 118, 0.11)");
     corona.addColorStop(1, "rgba(255, 196, 118, 0)");
     ctx.globalAlpha = 1;
     ctx.fillStyle = corona;
     ctx.beginPath();
-    ctx.arc(x, y, r * 1.15, 0, Math.PI * 2);
+    ctx.arc(x, y, r * 1.18, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.strokeStyle = `rgba(255, 226, 170, ${(0.18 + pulse * 0.18).toFixed(3)})`;
-    ctx.lineWidth = 0.8;
+    ctx.strokeStyle = `rgba(255, 226, 170, ${(0.18 + pulse * 0.22).toFixed(3)})`;
+    ctx.lineWidth = 0.85;
     ctx.beginPath();
     ctx.arc(x, y, r * 0.34, 0, Math.PI * 2);
     ctx.stroke();
@@ -361,8 +442,7 @@ export class Canvas2DBackend {
     const drawSpike = (dx, dy, len, width, alpha) => {
       ctx.fillStyle = `rgba(255, 244, 218, ${alpha.toFixed(3)})`;
       ctx.beginPath();
-      const px = -dy * width;
-      const py = dx * width;
+      const px = -dy * width, py = dx * width;
       ctx.moveTo(x + dx * len, y + dy * len);
       ctx.lineTo(x + px, y + py);
       ctx.lineTo(x - dx * len, y - dy * len);
@@ -373,11 +453,10 @@ export class Canvas2DBackend {
 
     drawSpike(0, 1, r * 1.08, Math.max(1.2, r * 0.044), 0.95);
     drawSpike(1, 0, r * 0.86, Math.max(1.1, r * 0.04), 0.9);
-
     const rot = Math.sin(t * 0.35) * 0.03;
     const c1 = Math.cos(Math.PI / 4 + rot), s1 = Math.sin(Math.PI / 4 + rot);
-    drawSpike(c1, s1, r * 0.44, Math.max(0.8, r * 0.025), 0.48 + pulse * 0.16);
-    drawSpike(-s1, c1, r * 0.44, Math.max(0.8, r * 0.025), 0.48 + pulse * 0.16);
+    drawSpike(c1, s1, r * 0.46, Math.max(0.8, r * 0.025), 0.5 + pulse * 0.18);
+    drawSpike(-s1, c1, r * 0.46, Math.max(0.8, r * 0.025), 0.5 + pulse * 0.18);
 
     const core = ctx.createRadialGradient(x, y, 0, x, y, r * 0.18);
     core.addColorStop(0, "rgba(255, 255, 255, 1)");

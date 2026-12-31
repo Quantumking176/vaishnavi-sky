@@ -13,7 +13,6 @@
       type="image/svg+xml"
       href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23050611'/%3E%3Cpath d='M32 10l4.2 15.8L52 30l-15.8 4.2L32 50l-4.2-15.8L12 30l15.8-4.2z' fill='%23ffd89b'/%3E%3C/svg%3E"
     />
-    <!-- Preconnect directly to Google Photos CDN so first star tap/hover is fast -->
     <link rel="dns-prefetch" href="https://lh3.googleusercontent.com" />
     <link rel="preconnect" href="https://lh3.googleusercontent.com" crossorigin />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -29,6 +28,9 @@
     <!-- Fullscreen 3D Milky Way Star Sky Canvas -->
     <canvas id="sky-canvas" aria-label="Interactive 3D sky of memories"></canvas>
 
+    <!-- Whisper-thin PC cursor stardust trace & wish meteor ripple overlay -->
+    <canvas id="sky-overlay-fx" class="sky-overlay-fx" aria-hidden="true"></canvas>
+
     <!-- Delicate magnetic star reticle -->
     <div id="star-reticle" class="star-reticle" aria-hidden="true">
       <span class="reticle-ring"></span>
@@ -40,7 +42,7 @@
       <line id="card-tether-line" x1="0" y1="0" x2="0" y2="0" />
     </svg>
 
-    <!-- Minimal Corner HUD (clean: Heart, Reset, Music) -->
+    <!-- Minimal Corner HUD (Moon return, Heart, Reset, Music) -->
     <header id="hud-top" class="hud-top is-hidden">
       <div class="brand-lockup">
         <span class="brand-star" aria-hidden="true">✦</span>
@@ -51,6 +53,18 @@
       </div>
 
       <div class="hud-actions">
+        <button
+          id="btn-moon"
+          class="icon-btn"
+          type="button"
+          title="Return to the hilltop"
+          aria-label="Return to the moonlit hilltop"
+        >
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 12.8A8.5 8.5 0 1 1 11.2 3a6.6 6.6 0 0 0 9.8 9.8z" />
+          </svg>
+        </button>
+
         <button
           id="btn-heart"
           class="icon-btn icon-btn-heart"
@@ -81,8 +95,8 @@
           id="btn-audio"
           class="icon-btn"
           type="button"
-          title="Toggle ambient music (M)"
-          aria-label="Toggle ambient music"
+          title="Toggle music (M)"
+          aria-label="Toggle music"
           aria-pressed="false"
         >
           <svg class="icon-sound-off" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
@@ -114,7 +128,7 @@
       <div id="hud-hint" class="hud-hint" aria-live="polite"></div>
     </footer>
 
-    <!-- Floating on-screen star card (anchored right next to the hovered/tapped star on BOTH PC & phone) -->
+    <!-- Floating on-screen star card -->
     <aside id="star-card" class="star-card" aria-hidden="true">
       <button id="star-card-close" class="star-card-close" type="button" aria-label="Close card" hidden>
         <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
@@ -124,6 +138,7 @@
       <div class="polaroid-media" id="star-card-media">
         <div class="media-shimmer"></div>
         <img id="star-card-img" alt="Memory preview" referrerpolicy="no-referrer" decoding="async" />
+        <span id="star-card-fav" class="fav-badge" hidden>★ Favorite</span>
         <span id="star-card-video" class="video-badge" hidden>
           <svg viewBox="0 0 24 24" width="10" height="10" fill="currentColor">
             <path d="M8 5v14l11-7z" />
@@ -203,6 +218,7 @@
           </div>
         </div>
         <figcaption class="lb-caption">
+          <span id="lb-fav" class="lb-fav" hidden>★</span>
           <span id="lb-date" class="lb-date"></span>
           <span class="lb-dot" aria-hidden="true">·</span>
           <span id="lb-time" class="lb-time"></span>
@@ -218,7 +234,7 @@
       </button>
     </div>
 
-    <!-- North Star love letter modal -->
+    <!-- North Star love letter modal (with live Days Counter since 17 Apr 2024!) -->
     <div id="letter-modal" class="letter-modal" role="dialog" aria-modal="true" aria-labelledby="letter-title" hidden>
       <div class="letter-backdrop" id="letter-backdrop"></div>
       <article class="letter-card">
@@ -230,6 +246,7 @@
         <div class="letter-emblem" aria-hidden="true">✦</div>
         <p id="letter-eyebrow" class="letter-eyebrow">The North Star</p>
         <h2 id="letter-title" class="letter-title">For Vaishnavi</h2>
+        <p id="letter-days" class="letter-days"></p>
         <div id="letter-body" class="letter-body"></div>
         <p id="letter-signoff" class="letter-signoff"></p>
       </article>
@@ -250,16 +267,13 @@
           />
         </picture>
 
-        <!-- Soft atmospheric glow breathing around the moon & warm lantern -->
         <div class="intro-moon-glow" aria-hidden="true"></div>
         <div class="intro-lantern-glow" aria-hidden="true"></div>
         <div class="intro-sky-vignette" aria-hidden="true"></div>
       </div>
 
-      <!-- Animated twinkling stars, drifting fireflies, shooting stars & zoom warp streaks -->
       <canvas id="intro-fx" class="intro-fx" aria-hidden="true"></canvas>
 
-      <!-- Floating title & Enter the sky button tucked gracefully inside the starry sky -->
       <div class="intro-content">
         <div class="intro-emblem" aria-hidden="true">✦</div>
         <h1 id="intro-title" class="intro-title">Vaishnavi's Sky</h1>

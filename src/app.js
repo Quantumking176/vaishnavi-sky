@@ -2,6 +2,7 @@ import { SITE_CONFIG } from "./config.js";
 import { SkyEngine } from "./sky-engine.js";
 import { AmbientAudio } from "./audio.js";
 import { IntroSceneFX } from "./intro-scene.js";
+import { SkyOverlayFX } from "./mouse-trail.js";
 
 // High-speed LRU Image Cache with priority hints and decoded image retention
 class MediaCache {
@@ -15,7 +16,6 @@ class MediaCache {
     this.maxConcurrentWarm = 4;
     this.warmPaused = false;
   }
-
   _touch(map, key) {
     if (!map.has(key)) return null;
     const val = map.get(key);
@@ -23,75 +23,44 @@ class MediaCache {
     map.set(key, val);
     return val;
   }
-
   getPreview(url) { return this._touch(this.previews, url); }
   getFull(url) { return this._touch(this.fulls, url); }
-
-  loadPreview(url, fallbackUrl, priority = "high") {
-    const existing = this.getPreview(url);
-    if (existing) return existing;
-    return this._load(this.previews, this.previewLimit, url, fallbackUrl, priority);
-  }
-
-  loadFull(url, fallbackUrl, priority = "high") {
-    const existing = this.getFull(url);
-    if (existing) return existing;
-    return this._load(this.fulls, this.fullLimit, url, fallbackUrl, priority);
-  }
-
+  loadPreview(url, fb, p = "high") { return this.getPreview(url) || this._load(this.previews, this.previewLimit, url, fb, p); }
+  loadFull(url, fb, p = "high") { return this.getFull(url) || this._load(this.fulls, this.fullLimit, url, fb, p); }
   _load(map, limit, url, fallbackUrl, priority) {
     const img = new Image();
     img.referrerPolicy = "no-referrer";
     img.decoding = "async";
     if ("fetchPriority" in img) img.fetchPriority = priority;
-
     const entry = { img, ready: false, failed: false, src: url };
     entry.promise = new Promise((resolve) => {
-      img.onload = () => {
-        entry.ready = true;
-        resolve(entry.src);
-      };
+      img.onload = () => { entry.ready = true; resolve(entry.src); };
       img.onerror = () => {
-        if (fallbackUrl && entry.src !== fallbackUrl) {
-          entry.src = fallbackUrl;
-          img.src = fallbackUrl;
-          return;
-        }
+        if (fallbackUrl && entry.src !== fallbackUrl) { entry.src = fallbackUrl; img.src = fallbackUrl; return; }
         entry.failed = true;
         resolve(null);
       };
       img.src = url;
     });
-
-    if (map.size >= limit) {
-      map.delete(map.keys().next().value);
-    }
+    if (map.size >= limit) map.delete(map.keys().next().value);
     map.set(url, entry);
     return entry;
   }
-
   enqueueWarm(pairs) {
     for (const p of pairs) {
-      if (this.previews.has(p.url)) continue;
-      if (this.warmQueue.some((q) => q.url === p.url)) continue;
+      if (this.previews.has(p.url) || this.warmQueue.some((q) => q.url === p.url)) continue;
       this.warmQueue.push(p);
     }
     this._pumpWarm();
   }
-
-  setWarmPaused(paused) {
-    this.warmPaused = paused;
-    if (!paused) this._pumpWarm();
-  }
-
+  setWarmPaused(paused) { this.warmPaused = paused; if (!paused) this._pumpWarm(); }
   _pumpWarm() {
     if (this.warmPaused) return;
     while (this.warmActive < this.maxConcurrentWarm && this.warmQueue.length > 0) {
       const next = this.warmQueue.shift();
       if (this.previews.has(next.url)) continue;
       this.warmActive++;
-      const entry = this.loadPreview(next.url, next.fallback, "low");
-      entry.promise.finally(() => {
+      this.loadPreview(next.url, next.fallback, "low").promise.finally(() => {
         this.warmActive--;
         this._pumpWarm();
       });
@@ -108,6 +77,14 @@ const formatFullDate = (ms) => (ms ? fullDateFormatter.format(new Date(ms)) : "U
 const formatTime = (ms) => (ms ? timeFormatter.format(new Date(ms)).toUpperCase() : "");
 const clamp = (v, min, max) => (v < min ? min : v > max ? max : v);
 
+function computeDaysSince(isoDate) {
+  const [y, m, d] = isoDate.split("-").map(Number);
+  const start = Date.UTC(y, m - 1, d);
+  const now = new Date();
+  const today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+  return Math.max(0, Math.floor((today - start) / 86400000));
+}
+
 const isSmallScreen = () => window.innerWidth <= 768;
 const previewUrl = (item) => `${item.u}${SITE_CONFIG.sizes.preview}`;
 const previewFallbackUrl = (item) => `${item.u}${SITE_CONFIG.sizes.previewFallback}`;
@@ -121,21 +98,15 @@ function fitAspect(w, h) {
   const maxW = compact ? 168 : 196;
   const maxH = compact ? 204 : 238;
   const ratio = w > 0 && h > 0 ? w / h : 0.8;
-  let width = maxW;
-  let height = width / ratio;
-  if (height > maxH) {
-    height = maxH;
-    width = height * ratio;
-  }
-  return {
-    width: Math.max(118, Math.round(width)),
-    height: Math.max(100, Math.round(height)),
-  };
+  let width = maxW, height = width / ratio;
+  if (height > maxH) { height = maxH; width = height * ratio; }
+  return { width: Math.max(118, Math.round(width)), height: Math.max(100, Math.round(height)) };
 }
 
 // DOM refs
 const $ = (id) => document.getElementById(id);
 const canvas = $("sky-canvas");
+const overlayFxCanvas = $("sky-overlay-fx");
 const reticle = $("star-reticle");
 const tetherSvg = $("card-tether");
 const tetherLine = $("card-tether-line");
@@ -146,6 +117,7 @@ const hudHint = $("hud-hint");
 const brandTitle = $("brand-title");
 const brandMeta = $("brand-meta");
 
+const btnMoon = $("btn-moon");
 const btnHeart = $("btn-heart");
 const btnReset = $("btn-reset");
 const btnAudio = $("btn-audio");
@@ -170,6 +142,7 @@ const starCard = $("star-card");
 const starCardClose = $("star-card-close");
 const starCardMedia = $("star-card-media");
 const starCardImg = $("star-card-img");
+const starCardFav = $("star-card-fav");
 const starCardVideo = $("star-card-video");
 const starCardDate = $("star-card-date");
 const starCardTime = $("star-card-time");
@@ -193,6 +166,7 @@ const lbFull = $("lb-full");
 const lbVideo = $("lb-video");
 const lbError = $("lb-error");
 const lbRetry = $("lb-retry");
+const lbFav = $("lb-fav");
 const lbDate = $("lb-date");
 const lbTime = $("lb-time");
 const lbIndex = $("lb-index");
@@ -202,6 +176,7 @@ const letterBackdrop = $("letter-backdrop");
 const letterClose = $("letter-close");
 const letterEyebrow = $("letter-eyebrow");
 const letterTitle = $("letter-title");
+const letterDays = $("letter-days");
 const letterBody = $("letter-body");
 const letterSignoff = $("letter-signoff");
 
@@ -211,13 +186,13 @@ const toastEl = $("toast");
 let items = [];
 let engine = null;
 let introFX = null;
+let overlayFX = null;
 let audio = null;
 const cache = new MediaCache(320, 28);
 
 let isCoarse = window.matchMedia("(pointer: coarse)").matches;
 let entered = false;
 let hintFaded = false;
-
 let activeCard = null;
 let lightboxIdx = -1;
 let lbToken = 0;
@@ -225,6 +200,8 @@ let slideshowTimer = null;
 let activeYear = 0;
 let toastTimer = null;
 let cardHoverGrace = null;
+let wishIdx = 0;
+let daysSinceStart = 0;
 
 function showToast(msg, ms = 3200) {
   toastEl.textContent = msg;
@@ -238,6 +215,7 @@ function showToast(msg, ms = 3200) {
 }
 
 function hydrateConfig() {
+  daysSinceStart = computeDaysSince(SITE_CONFIG.sinceDate);
   document.title = SITE_CONFIG.title;
   brandTitle.textContent = SITE_CONFIG.title;
   introTitle.textContent = SITE_CONFIG.title;
@@ -249,6 +227,7 @@ function hydrateConfig() {
 
   letterEyebrow.textContent = SITE_CONFIG.northStar.eyebrow;
   letterTitle.textContent = SITE_CONFIG.northStar.title;
+  letterDays.textContent = `${daysSinceStart.toLocaleString()} days since ${SITE_CONFIG.sinceLabel}`;
   letterBody.innerHTML = "";
   for (const para of SITE_CONFIG.northStar.paragraphs) {
     const p = document.createElement("p");
@@ -287,55 +266,38 @@ function buildYearPills() {
   };
 
   yearFilterEl.appendChild(makePill(0, "All"));
-  for (const y of years) {
-    yearFilterEl.appendChild(makePill(y, String(y)));
-  }
+  for (const y of years) yearFilterEl.appendChild(makePill(y, String(y)));
 }
 
 function warmVisibleStars() {
   if (!engine) return;
   const idxs = engine.getVisiblePriorityIndices(42);
-  cache.enqueueWarm(
-    idxs.map((i) => ({ url: previewUrl(items[i]), fallback: previewFallbackUrl(items[i]) }))
-  );
+  cache.enqueueWarm(idxs.map((i) => ({ url: previewUrl(items[i]), fallback: previewFallbackUrl(items[i]) })));
 }
 
 // ---------- Floating On-Screen Star Card ----------
 function positionCardAtStar(el, sx, sy, drawTether = true) {
-  const pad = 12;
-  const topSafe = window.innerWidth <= 480 ? 58 : 70;
-  const botSafe = 76;
-  const gap = 22;
-
+  const pad = 12, topSafe = window.innerWidth <= 480 ? 58 : 70, botSafe = 76, gap = 22;
   const rect = el.getBoundingClientRect();
-  const cw = rect.width || 192;
-  const ch = rect.height || 262;
-
-  let x = sx + gap;
-  let y = sy - ch * 0.48;
+  const cw = rect.width || 192, ch = rect.height || 262;
+  let x = sx + gap, y = sy - ch * 0.48;
 
   if (x + cw + pad > window.innerWidth) {
-    if (sx - cw - gap >= pad) {
-      x = sx - cw - gap;
-    } else {
+    if (sx - cw - gap >= pad) x = sx - cw - gap;
+    else {
       x = clamp(sx - cw * 0.5, pad, Math.max(pad, window.innerWidth - cw - pad));
-      if (sy - ch - gap >= topSafe) y = sy - ch - gap;
-      else y = Math.min(window.innerHeight - ch - botSafe, sy + gap);
+      y = sy - ch - gap >= topSafe ? sy - ch - gap : Math.min(window.innerHeight - ch - botSafe, sy + gap);
     }
   }
-
   x = clamp(x, pad, Math.max(pad, window.innerWidth - cw - pad));
   y = clamp(y, topSafe, Math.max(topSafe, window.innerHeight - ch - botSafe));
-
   el.style.transform = `translate3d(${Math.round(x)}px, ${Math.round(y)}px, 0) scale(1)`;
 
   if (drawTether) {
-    const cx = clamp(sx, x, x + cw);
-    const cy = clamp(sy, y, y + ch);
     tetherLine.setAttribute("x1", sx.toFixed(1));
     tetherLine.setAttribute("y1", sy.toFixed(1));
-    tetherLine.setAttribute("x2", cx.toFixed(1));
-    tetherLine.setAttribute("y2", cy.toFixed(1));
+    tetherLine.setAttribute("x2", clamp(sx, x, x + cw).toFixed(1));
+    tetherLine.setAttribute("y2", clamp(sy, y, y + ch).toFixed(1));
     tetherSvg.classList.add("is-visible");
   }
 }
@@ -346,7 +308,6 @@ function updateCardAndReticle() {
     tetherSvg.classList.remove("is-visible");
     return;
   }
-
   const isNorth = activeCard.type === "north";
   const proj = isNorth ? engine.projectNorthStar() : engine.projectStar(activeCard.index);
   if (!proj) {
@@ -354,7 +315,6 @@ function updateCardAndReticle() {
     tetherSvg.classList.remove("is-visible");
     return;
   }
-
   reticle.classList.toggle("is-north", isNorth);
   reticle.classList.add("is-visible");
   reticle.style.transform = `translate3d(${proj.x.toFixed(1)}px, ${proj.y.toFixed(1)}px, 0) scale(${isNorth ? 1.25 : 1})`;
@@ -364,7 +324,6 @@ function updateCardAndReticle() {
 function showStarCard(index, pinned = false) {
   const item = items[index];
   if (!item || !lightbox.hidden || !letterModal.hidden) return;
-
   clearTimeout(cardHoverGrace);
   const changed = !activeCard || activeCard.type !== "star" || activeCard.index !== index;
   activeCard = { type: "star", index, pinned };
@@ -382,14 +341,14 @@ function showStarCard(index, pinned = false) {
     starCardMedia.style.width = `${box.width}px`;
     starCardMedia.style.height = `${box.height}px`;
     starCardVideo.hidden = !item.v;
+    starCardFav.hidden = !item.f;
+    starCard.classList.toggle("is-favorite", !!item.f);
     starCardDate.textContent = formatShortDate(item.t);
     starCardTime.textContent = formatTime(item.t) || (item.v ? "Video" : "");
     starCardIndex.textContent = `#${index + 1}`;
 
-    const pUrl = previewUrl(item);
-    const pFb = previewFallbackUrl(item);
+    const pUrl = previewUrl(item), pFb = previewFallbackUrl(item);
     const cached = cache.getPreview(pUrl);
-
     if (cached && cached.ready) {
       starCardImg.src = cached.src;
       starCardImg.classList.add("is-loaded");
@@ -402,24 +361,14 @@ function showStarCard(index, pinned = false) {
           cache.loadPreview(pUrl, pFb, "high");
         }
       };
-      starCardImg.onerror = () => {
-        if (!triedFb && pFb) {
-          triedFb = true;
-          starCardImg.src = pFb;
-        }
-      };
+      starCardImg.onerror = () => { if (!triedFb && pFb) { triedFb = true; starCardImg.src = pFb; } };
       if ("fetchPriority" in starCardImg) starCardImg.fetchPriority = "high";
       starCardImg.src = pUrl;
     }
 
-    if (!item.v) {
-      cache.loadFull(fullUrl(item), fullFallbackUrl(item), "high");
-    }
-
+    if (!item.v) cache.loadFull(fullUrl(item), fullFallbackUrl(item), "high");
     const neighbors = engine.findNearestNeighbors(index, 3);
-    cache.enqueueWarm(
-      neighbors.map((ni) => ({ url: previewUrl(items[ni]), fallback: previewFallbackUrl(items[ni]) }))
-    );
+    cache.enqueueWarm(neighbors.map((ni) => ({ url: previewUrl(items[ni]), fallback: previewFallbackUrl(items[ni]) })));
   }
 
   starCard.classList.add("is-visible");
@@ -431,12 +380,10 @@ function showNorthCard(pinned = false) {
   if (!lightbox.hidden || !letterModal.hidden) return;
   clearTimeout(cardHoverGrace);
   activeCard = { type: "north", index: -1, pinned };
-
   starCard.classList.remove("is-visible");
   starCard.setAttribute("aria-hidden", "true");
   engine?.setHoverState(-1, true);
   if (pinned) engine?.setSelectState(-1, true);
-
   northCardSub.textContent = pinned ? "Tap to read your letter" : SITE_CONFIG.northStar.hoverSubtitle;
   northCard.classList.add("is-visible");
   northCard.setAttribute("aria-hidden", "false");
@@ -446,15 +393,13 @@ function showNorthCard(pinned = false) {
 function hideCard() {
   clearTimeout(cardHoverGrace);
   activeCard = null;
-  starCard.classList.remove("is-visible");
+  starCard.classList.remove("is-visible", "is-favorite");
   starCard.setAttribute("aria-hidden", "true");
   northCard.classList.remove("is-visible");
   northCard.setAttribute("aria-hidden", "true");
   tetherSvg.classList.remove("is-visible");
   engine?.setHoverState(-1, false);
-  if (lightboxIdx < 0 && letterModal.hidden) {
-    engine?.setSelectState(-1, false);
-  }
+  if (lightboxIdx < 0 && letterModal.hidden) engine?.setSelectState(-1, false);
   updateCardAndReticle();
 }
 
@@ -462,9 +407,7 @@ function handleHover(hit) {
   if (activeCard?.pinned) return;
   if (!hit) {
     clearTimeout(cardHoverGrace);
-    cardHoverGrace = setTimeout(() => {
-      if (!activeCard?.pinned) hideCard();
-    }, 110);
+    cardHoverGrace = setTimeout(() => { if (!activeCard?.pinned) hideCard(); }, 110);
     return;
   }
   if (hit.type === "north") showNorthCard(false);
@@ -488,6 +431,7 @@ function loadLightboxItem(idx) {
   if (!item) return;
   const token = ++lbToken;
 
+  lbFav.hidden = !item.f;
   lbDate.textContent = formatFullDate(item.t);
   lbTime.textContent = formatTime(item.t) || (item.v ? "Video" : "");
   lbIndex.textContent = `#${idx + 1} of ${items.length.toLocaleString()}${item.v ? " · Video" : ""}`;
@@ -500,33 +444,21 @@ function loadLightboxItem(idx) {
   lbFull.classList.remove("is-loaded");
 
   if (item.v) {
-    lbThumb.hidden = true;
-    lbFull.hidden = true;
-    lbVideo.hidden = false;
+    lbThumb.hidden = true; lbFull.hidden = true; lbVideo.hidden = false;
     lbVideo.poster = previewUrl(item);
-
     let triedFb = false;
     lbVideo.oncanplay = () => { if (token === lbToken) lbProgress.hidden = true; };
     lbVideo.onerror = () => {
       if (token !== lbToken) return;
-      if (!triedFb) {
-        triedFb = true;
-        lbVideo.src = videoUrl(item, true);
-        lbVideo.load();
-      } else {
-        lbProgress.hidden = true;
-        lbError.hidden = false;
-      }
+      if (!triedFb) { triedFb = true; lbVideo.src = videoUrl(item, true); lbVideo.load(); }
+      else { lbProgress.hidden = true; lbError.hidden = false; }
     };
     lbVideo.src = videoUrl(item, false);
     lbVideo.play().catch(() => {});
     return;
   }
 
-  lbVideo.hidden = true;
-  lbThumb.hidden = false;
-  lbFull.hidden = false;
-
+  lbVideo.hidden = true; lbThumb.hidden = false; lbFull.hidden = false;
   const pUrl = previewUrl(item);
   const cachedPrev = cache.getPreview(pUrl);
   lbThumb.src = cachedPrev && cachedPrev.ready ? cachedPrev.src : pUrl;
@@ -538,24 +470,17 @@ function loadLightboxItem(idx) {
     lbFull.classList.add("is-loaded");
     lbProgress.hidden = true;
   } else {
-    const fullEntry = cache.loadFull(fUrl, fullFallbackUrl(item), "high");
-    fullEntry.promise.then((src) => {
+    cache.loadFull(fUrl, fullFallbackUrl(item), "high").promise.then((src) => {
       if (token !== lbToken) return;
       lbProgress.hidden = true;
-      if (src) {
-        lbFull.src = src;
-        lbFull.classList.add("is-loaded");
-      } else if (!lbThumb.complete || lbThumb.naturalWidth === 0) {
-        lbError.hidden = false;
-      }
+      if (src) { lbFull.src = src; lbFull.classList.add("is-loaded"); }
+      else if (!lbThumb.complete || lbThumb.naturalWidth === 0) lbError.hidden = false;
     });
   }
 
   for (const ni of [(idx + 1) % items.length, (idx - 1 + items.length) % items.length]) {
     const nItem = items[ni];
-    if (nItem && !nItem.v) {
-      cache.loadFull(fullUrl(nItem), fullFallbackUrl(nItem), "low");
-    }
+    if (nItem && !nItem.v) cache.loadFull(fullUrl(nItem), fullFallbackUrl(nItem), "low");
   }
 }
 
@@ -589,14 +514,12 @@ function toggleSlideshow() {
     slideshowTimer = setInterval(() => { if (!lightbox.hidden) stepLightbox(1); }, 3800);
   }
 }
-
 function stopSlideshow() {
   clearInterval(slideshowTimer);
   slideshowTimer = null;
   lbPlay.setAttribute("aria-pressed", "false");
 }
 
-// ---------- North Star Letter Modal ----------
 function openLetter() {
   hideCard();
   engine?.setSelectState(-1, true);
@@ -604,7 +527,6 @@ function openLetter() {
   letterModal.hidden = false;
   hudHint.classList.add("is-hidden");
 }
-
 function closeLetter() {
   if (letterModal.hidden) return;
   letterModal.hidden = true;
@@ -615,21 +537,37 @@ function closeLetter() {
 function toggleHeartDive() {
   if (!engine) return;
   hideCard();
-  if (engine.isNearHeart()) {
-    engine.resetView();
-  } else {
-    engine.diveToHeart();
-    showToast("You reached the heart of the sky ♥", 2800);
-  }
+  if (engine.isNearHeart()) engine.resetView();
+  else { engine.diveToHeart(); showToast("You reached the heart of the sky ♥", 2800); }
 }
 
-// ---------- Depth Rail Interaction ----------
+function returnToHilltop() {
+  hideCard();
+  closeLightbox();
+  closeLetter();
+  entered = false;
+  btnEnter.disabled = false;
+  hudTop.classList.add("is-hidden");
+  hudBottom.classList.add("is-hidden");
+  depthRail.classList.add("is-hidden");
+  overlayFX?.setEnabled(false);
+  engine?.returnToHilltop();
+  introFX?.restore();
+}
+
+function handleWishCatch(x, y) {
+  overlayFX?.burstWish(x, y);
+  audio?.playWishChime();
+  const msg = SITE_CONFIG.wishMessages[wishIdx % SITE_CONFIG.wishMessages.length];
+  wishIdx++;
+  showToast(msg, 3800);
+}
+
 function updateDepthUI(progress, heartReveal) {
   const pct = Math.round(clamp(progress, 0, 1) * 100);
   depthFill.style.height = `${pct}%`;
   depthThumb.style.top = `${pct}%`;
   depthTrack.setAttribute("aria-valuenow", String(pct));
-
   const inHeart = heartReveal > 0.55;
   depthThumb.classList.toggle("is-heart", inHeart);
   depthBottomBtn.classList.toggle("is-active", inHeart);
@@ -641,22 +579,16 @@ function scrubDepth(clientY) {
   const r = depthTrack.getBoundingClientRect();
   engine?.setDepthProgress(clamp((clientY - r.top) / Math.max(1, r.height), 0, 1));
 }
-depthTrack.addEventListener("pointerdown", (e) => {
-  draggingDepth = true;
-  depthTrack.setPointerCapture(e.pointerId);
-  scrubDepth(e.clientY);
-});
+depthTrack.addEventListener("pointerdown", (e) => { draggingDepth = true; depthTrack.setPointerCapture(e.pointerId); scrubDepth(e.clientY); });
 depthTrack.addEventListener("pointermove", (e) => { if (draggingDepth) scrubDepth(e.clientY); });
 depthTrack.addEventListener("pointerup", () => { draggingDepth = false; });
 depthTopBtn.addEventListener("click", () => { hideCard(); engine?.resetView(); });
 depthBottomBtn.addEventListener("click", () => { hideCard(); engine?.diveToHeart(); });
 
-// ---------- Wire Card & UI Events ----------
+// Wire card & UI events
 starCard.addEventListener("pointerenter", () => clearTimeout(cardHoverGrace));
 starCard.addEventListener("pointerleave", () => {
-  if (!activeCard?.pinned && !isCoarse) {
-    cardHoverGrace = setTimeout(() => { if (!activeCard?.pinned) hideCard(); }, 120);
-  }
+  if (!activeCard?.pinned && !isCoarse) cardHoverGrace = setTimeout(() => { if (!activeCard?.pinned) hideCard(); }, 120);
 });
 starCard.addEventListener("click", (e) => {
   if (e.target.closest("#star-card-close")) return;
@@ -666,9 +598,7 @@ starCardClose.addEventListener("click", (e) => { e.stopPropagation(); hideCard()
 
 northCard.addEventListener("pointerenter", () => clearTimeout(cardHoverGrace));
 northCard.addEventListener("pointerleave", () => {
-  if (!activeCard?.pinned && !isCoarse) {
-    cardHoverGrace = setTimeout(() => { if (!activeCard?.pinned) hideCard(); }, 120);
-  }
+  if (!activeCard?.pinned && !isCoarse) cardHoverGrace = setTimeout(() => { if (!activeCard?.pinned) hideCard(); }, 120);
 });
 northCard.addEventListener("click", () => openLetter());
 
@@ -676,25 +606,25 @@ btnEnter.addEventListener("click", () => {
   if (entered) return;
   entered = true;
   btnEnter.disabled = true;
-
-  // Launch smooth upward zoom-into-the-sky warp transition!
   engine?.enterSky();
-  if (introFX) {
-    introFX.triggerWarp(() => {
-      hudTop.classList.remove("is-hidden");
-      hudBottom.classList.remove("is-hidden");
-      depthRail.classList.remove("is-hidden");
-      setTimeout(warmVisibleStars, 400);
-    });
-  } else {
-    introOverlay.classList.add("is-dismissed");
+
+  const revealHUD = () => {
     hudTop.classList.remove("is-hidden");
     hudBottom.classList.remove("is-hidden");
     depthRail.classList.remove("is-hidden");
+    overlayFX?.setEnabled(!isCoarse);
     setTimeout(warmVisibleStars, 400);
+  };
+
+  if (introFX) {
+    introFX.triggerWarp(revealHUD);
+  } else {
+    introOverlay.classList.add("is-dismissed");
+    revealHUD();
   }
 });
 
+btnMoon.addEventListener("click", returnToHilltop);
 btnHeart.addEventListener("click", toggleHeartDive);
 btnReset.addEventListener("click", () => { hideCard(); engine?.resetView(); });
 
@@ -702,9 +632,6 @@ btnAudio.addEventListener("click", async () => {
   if (!audio) return;
   const playing = await audio.toggle();
   btnAudio.setAttribute("aria-pressed", String(playing));
-  if (playing && audio.mode === "synth") {
-    showToast("Playing ambient starlight · drop music.mp3 to use your own song", 3600);
-  }
 });
 
 lbPlay.addEventListener("click", toggleSlideshow);
@@ -720,16 +647,12 @@ letterBackdrop.addEventListener("click", closeLetter);
 let swipeX = 0, swipeY = 0;
 lbFrame.addEventListener("touchstart", (e) => {
   if (e.touches.length !== 1) return;
-  swipeX = e.touches[0].clientX;
-  swipeY = e.touches[0].clientY;
+  swipeX = e.touches[0].clientX; swipeY = e.touches[0].clientY;
 }, { passive: true });
 lbFrame.addEventListener("touchend", (e) => {
   if (e.changedTouches.length !== 1 || lightbox.hidden) return;
-  const dx = e.changedTouches[0].clientX - swipeX;
-  const dy = e.changedTouches[0].clientY - swipeY;
-  if (Math.abs(dx) > 52 && Math.abs(dx) > Math.abs(dy) * 1.4) {
-    stepLightbox(dx < 0 ? 1 : -1);
-  }
+  const dx = e.changedTouches[0].clientX - swipeX, dy = e.changedTouches[0].clientY - swipeY;
+  if (Math.abs(dx) > 52 && Math.abs(dx) > Math.abs(dy) * 1.4) stepLightbox(dx < 0 ? 1 : -1);
 }, { passive: true });
 
 window.addEventListener("keydown", (e) => {
@@ -747,10 +670,7 @@ window.addEventListener("keydown", (e) => {
   if (!lightbox.hidden) {
     if (e.key === "ArrowRight") stepLightbox(1);
     else if (e.key === "ArrowLeft") stepLightbox(-1);
-    else if (e.key === " ") {
-      e.preventDefault();
-      toggleSlideshow();
-    }
+    else if (e.key === " ") { e.preventDefault(); toggleSlideshow(); }
     return;
   }
   const k = e.key.toLowerCase();
@@ -763,21 +683,17 @@ window.addEventListener("keydown", (e) => {
 async function init() {
   hydrateConfig();
   audio = new AmbientAudio(SITE_CONFIG.musicUrl, showToast);
+  overlayFX = new SkyOverlayFX(overlayFxCanvas);
 
-  // Start dreamy twinkling stars, fireflies & shooting stars on the moonlit intro scene immediately
   try {
     introFX = new IntroSceneFX(introFxCanvas, introOverlay);
-  } catch {
-    introFX = null;
-  }
+  } catch { introFX = null; }
 
   try {
     const res = await fetch(SITE_CONFIG.photosJsonUrl);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     items = await res.json();
-    if (!Array.isArray(items) || items.length === 0) {
-      throw new Error("No memories found in photos.json");
-    }
+    if (!Array.isArray(items) || items.length === 0) throw new Error("No memories found in photos.json");
   } catch (err) {
     introError.hidden = false;
     introError.textContent = `Could not load memories (${err.message}).`;
@@ -786,21 +702,15 @@ async function init() {
     return;
   }
 
-  const times = items.map((x) => x.t).filter(Boolean);
-  let metaText = `${items.length.toLocaleString()} stars`;
-  if (times.length) {
-    const minY = new Date(Math.min(...times)).getFullYear();
-    const maxY = new Date(Math.max(...times)).getFullYear();
-    metaText += minY === maxY ? ` · ${minY}` : ` · ${minY}–${maxY}`;
-  }
-  brandMeta.textContent = metaText;
+  brandMeta.textContent = `${items.length.toLocaleString()} stars · ${daysSinceStart.toLocaleString()} days`;
   introSubtitle.textContent = `${items.length.toLocaleString()} stars across the Milky Way — and a secret at the heart.`;
-
   buildYearPills();
 
   try {
     engine = new SkyEngine(canvas, items, {
       onHover: (hit) => handleHover(hit),
+      onWish: (x, y) => handleWishCatch(x, y),
+      getAudioEnergy: (t) => audio?.getEnergy(t) || { bass: 0, shimmer: 0, overall: 0 },
       onClick: (hit, isTouch) => {
         if (hit.type === "north") {
           if (isTouch && activeCard?.type !== "north") showNorthCard(true);
@@ -818,7 +728,7 @@ async function init() {
       onInteract: () => {
         if (!hintFaded) {
           hintFaded = true;
-          setTimeout(() => hudHint.classList.add("is-hidden"), 2800);
+          setTimeout(() => hudHint.classList.add("is-hidden"), 3000);
         }
       },
       onDepthChange: (progress, heartReveal) => updateDepthUI(progress, heartReveal),

@@ -10,21 +10,32 @@ export const SITE_CONFIG = {
   introSubtitle: "1,405 stars across the Milky Way — and a secret at the heart.",
   enterButtonLabel: "Enter the sky",
 
+  // Anniversary / start date for the live days counter (17 April 2024)
+  sinceDate: "2024-04-17",
+  sinceLabel: "17 April 2024",
+
   // Opening painted scene artwork (shown full-bleed on load before zooming into space)
   introSceneUrl: "./assets/intro-scene.webp",
   introSceneMobileUrl: "./assets/intro-scene-mobile.webp",
 
-  // Data file containing all photo/video links & timestamps
+  // Data file containing all photo/video links, timestamps & favorite flags
   photosJsonUrl: "./data/photos.json",
 
-  // Optional music file: drop an MP3 at ./music.mp3 to use your song.
-  // If no file exists yet, a gentle synthesized cosmic pad plays instead.
+  // Background ambient track (automatically plays & drives gentle audio-reactive starlight)
   musicUrl: "./music.mp3",
 
   // Original Google Photos album link (reference for scripts/sync_album.py)
   albumUrl: "https://photos.app.goo.gl/m9ZnS84viknwPL1X9",
 
-  // North Star secret love letter (edit freely!)
+  // Gentle rotating messages when catching a big Wish Meteor
+  wishMessages: [
+    "You caught a shooting star — make a wish ✨",
+    "Wish locked into the Milky Way ✨",
+    "A wish for you, carried by the stars ✦",
+    "Close your eyes for a second and make a wish ✨",
+  ],
+
+  // North Star secret love letter (edit freely whenever you're ready!)
   northStar: {
     hoverTitle: "The North Star",
     hoverSubtitle: "A note written for you",
@@ -41,8 +52,8 @@ export const SITE_CONFIG = {
 
   // Quiet interaction hints shown after entering
   hints: {
-    desktop: "Hover a star · Scroll deep to reach the heart · Drag to orbit · Find the North Star",
-    mobile: "Tap a star · Pinch deep to reach the heart · Swipe to orbit · Find the North Star",
+    desktop: "Hover a star · Scroll deep for the heart · Click a bright shooting star to make a wish",
+    mobile: "Tap a star · Pinch deep for the heart · Tap a bright shooting star to make a wish",
   },
 
   // Google Photos dynamic sizing suffixes

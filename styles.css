@@ -67,6 +67,16 @@ button {
   cursor: pointer;
 }
 
+/* Whisper-thin cursor stardust trail & wish ripples */
+.sky-overlay-fx {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 5;
+}
+
 /* Magnetic lock reticle around hovered/selected star */
 .star-reticle {
   position: fixed;
@@ -512,6 +522,34 @@ button {
 
 .polaroid-media img.is-loaded { opacity: 1; }
 
+.star-card.is-favorite {
+  border-color: rgba(255, 218, 138, 0.62);
+  box-shadow:
+    0 24px 58px rgba(0, 0, 0, 0.74),
+    0 0 0 1px rgba(255, 224, 152, 0.14) inset,
+    0 0 42px rgba(255, 210, 128, 0.24);
+}
+
+.fav-badge {
+  position: absolute;
+  top: 7px;
+  left: 7px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px 7px;
+  border-radius: 999px;
+  background: rgba(28, 20, 8, 0.76);
+  border: 1px solid rgba(255, 216, 132, 0.56);
+  color: #ffe2a4;
+  font-size: 9.5px;
+  letter-spacing: 0.04em;
+  backdrop-filter: blur(8px);
+}
+
+.fav-badge[hidden] { display: none !important; }
+
 .video-badge {
   position: absolute;
   top: 7px;
@@ -529,6 +567,8 @@ button {
   letter-spacing: 0.03em;
   backdrop-filter: blur(8px);
 }
+
+.video-badge[hidden] { display: none !important; }
 
 .enlarge-chip {
   position: absolute;
@@ -858,6 +898,14 @@ button {
   padding: 0 48px;
 }
 
+.lb-fav {
+  color: var(--gold);
+  font-size: 14px;
+  text-shadow: 0 0 12px rgba(255, 216, 155, 0.8);
+}
+
+.lb-fav[hidden] { display: none !important; }
+
 .lb-date {
   font-family: var(--serif);
   font-size: 20px;
@@ -958,7 +1006,20 @@ button {
   font-weight: 500;
   color: #fff8ee;
   line-height: 1.05;
-  margin-bottom: 24px;
+  margin-bottom: 12px;
+}
+
+.letter-days {
+  display: inline-block;
+  margin: 0 auto 22px;
+  padding: 5px 14px;
+  border-radius: 999px;
+  background: rgba(255, 216, 155, 0.1);
+  border: 1px solid rgba(255, 216, 155, 0.28);
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: rgba(255, 224, 174, 0.92);
 }
 
 .letter-body {
@@ -1002,12 +1063,11 @@ button {
 .intro-stage {
   position: absolute;
   inset: -3%;
-  transform-origin: 50% 24%;
-  will-change: transform, filter, opacity;
+  transform-origin: 50% 22%;
+  will-change: transform, opacity;
   transition:
-    transform 1550ms cubic-bezier(0.62, 0.01, 0.24, 1),
-    filter 1350ms ease,
-    opacity 1350ms ease;
+    transform 1750ms cubic-bezier(0.66, 0.01, 0.22, 1),
+    opacity 1450ms cubic-bezier(0.55, 0.08, 0.45, 1);
   animation: introBreathe 22s ease-in-out infinite alternate;
 }
 
@@ -1018,8 +1078,8 @@ button {
 
 .intro-overlay.is-warping .intro-stage {
   animation: none;
-  transform: scale(2.45) translate3d(0, 26%, 0);
-  filter: blur(4px) brightness(1.08);
+  /* Crisp literal zoom straight UP through the starry sky gap above the mountains! */
+  transform: scale(3.5) translate3d(0, 48%, 0);
   opacity: 0;
 }
 

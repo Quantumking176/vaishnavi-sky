@@ -130,11 +130,27 @@ def main():
 
     root_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     out_path = os.path.join(root_dir, "data", "photos.json")
+
+    # Preserve existing favorite ("f": 1) flags across album refreshes
+    existing_favs = set()
+    if os.path.exists(out_path):
+        try:
+            with open(out_path, "r", encoding="utf-8") as f:
+                for old in json.load(f):
+                    if old.get("f") and old.get("u"):
+                        existing_favs.add(old["u"])
+        except Exception:
+            pass
+
+    for entry in compact:
+        if entry["u"] in existing_favs:
+            entry["f"] = 1
+
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
     with open(out_path, "w", encoding="utf-8") as f:
         json.dump(compact, f, separators=(",", ":"))
 
-    print(f"Saved {len(compact)} items ({len(compact) - videos} photos, {videos} videos) -> {out_path}")
+    print(f"Saved {len(compact)} items ({len(compact) - videos} photos, {videos} videos, {sum(1 for e in compact if e.get('f'))} favorites) -> {out_path}")
 
 
 if __name__ == "__main__":

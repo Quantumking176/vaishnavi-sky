@@ -42,31 +42,27 @@ function normalize3(x, y, z) {
   return [x / len, y / len, z / len];
 }
 
-// Shared Milky Way galactic plane orientation so shader haze, dark rift,
-// star clouds, and open clusters all line up seamlessly!
+// Shared Milky Way orientation so shader dust rifts, clouds, star river,
+// and open/globular clusters all align seamlessly in 3D space!
 export const GALAXY_TILT = { rx: 0.34, ry: -0.22, rz: 0.56 };
 
-// Local galactic north normal (0,1,0) rotated by GALAXY_TILT
 const _mwNormal = rotateXYZ(0, 1, 0, GALAXY_TILT.rx, GALAXY_TILT.ry, GALAXY_TILT.rz);
 export const MILKY_WAY_NORMAL = normalize3(_mwNormal[0], _mwNormal[1], _mwNormal[2]);
 
-// Direction pointing toward the luminous Milky Way core bulge
 const _mwCore = rotateXYZ(-0.55, 0.04, -0.83, GALAXY_TILT.rx, GALAXY_TILT.ry, GALAXY_TILT.rz);
 export const MILKY_WAY_CORE_DIR = normalize3(_mwCore[0], _mwCore[1], _mwCore[2]);
 
 /**
- * Full-sky cosmos with a realistic diagonal Milky Way band, open/globular
- * star clusters, drifting cosmic dust motes, and a hidden sculptural 3D Heart
- * nestled deep at the center.
+ * Full-sky cosmos with deep multi-layered Milky Way band, Barnard dark dust
+ * rifts, 7 open/globular star clusters, 36 bright golden Favorite stars,
+ * foreground parallax dust motes, and a hidden sculptural 3D Heart core.
  */
 export function buildStarLayout(items) {
   const count = Array.isArray(items) ? items.length : items;
   const rand = mulberry32(20240417);
 
-  // Reserve ~36% (~506 stars) for the hidden inner 3D heart, ~64% (~899 stars) spread across the entire sky
   const heartCount = Math.min(540, Math.round(count * 0.36));
 
-  // Shuffle index assignment so memories from every year mingle organically everywhere
   const order = Array.from({ length: count }, (_, i) => i);
   for (let i = order.length - 1; i > 0; i--) {
     const j = Math.floor(rand() * (i + 1));
@@ -77,35 +73,39 @@ export function buildStarLayout(items) {
   const colors = new Float32Array(count * 3);
   const sizes = new Float32Array(count);
   const phases = new Float32Array(count);
-  const groups = new Float32Array(count); // 0 = full sky star, 1 = heart star
+  const groups = new Float32Array(count); // 0 = sky, 1 = heart
   const years = new Float32Array(count);
+  const favs = new Float32Array(count);   // 1 = user favorite photo star
 
   for (let i = 0; i < count; i++) {
-    const t = Array.isArray(items) ? items[i]?.t : null;
-    years[i] = t ? new Date(t).getFullYear() : 0;
+    const it = Array.isArray(items) ? items[i] : null;
+    years[i] = it?.t ? new Date(it.t).getFullYear() : 0;
+    favs[i] = it?.f ? 1.0 : 0.0;
   }
 
-  // Realistic astronomical blackbody palette + romantic heart hues
+  // Astronomical blackbody star palette + warm gold favorites + rose heart
   const colPearl = [1.0, 0.96, 0.91];
   const colChampagne = [1.0, 0.84, 0.62];
+  const colFavGold = [1.0, 0.86, 0.56];
   const colRoseGold = [0.99, 0.69, 0.74];
   const colBlush = [0.97, 0.56, 0.68];
 
-  const colOBlue = [0.68, 0.82, 1.0];
+  const colOBlue = [0.66, 0.82, 1.0];
   const colIce = [0.87, 0.93, 1.0];
   const colWhite = [0.98, 0.98, 1.0];
   const colCream = [1.0, 0.94, 0.84];
   const colGold = [1.0, 0.84, 0.62];
-  const colAmber = [1.0, 0.74, 0.52];
+  const colAmber = [1.0, 0.72, 0.48];
   const colLavender = [0.82, 0.77, 1.0];
 
   for (let slot = 0; slot < count; slot++) {
     const idx = order[slot];
     const i3 = idx * 3;
+    const isFav = favs[idx] > 0.5;
     let x, y, z, col, size, isHeart;
 
     if (slot < heartCount) {
-      // Sculptural intimate 3D Heart nestled DEEP at the galaxy core (radius ~0..6.0)
+      // Sculptural intimate 3D Heart nestled deep at the galaxy core
       isHeart = 1.0;
       const rimTotal = Math.round(heartCount * 0.56);
       const onRim = slot < rimTotal;
@@ -125,7 +125,6 @@ export function buildStarLayout(items) {
         const zSign = rand() < 0.5 ? -1 : 1;
         z = Math.max(-2.1, Math.min(2.1, zSign * (0.22 + rand() * 0.45) * (0.65 + thick * 1.15)));
       } else {
-        // Rejection-sampled uniform interior fill — zero center vertical seam
         let px = 0, py = 0;
         for (let tries = 0; tries < 40; tries++) {
           const rx = (rand() * 2 - 1) * 1.24;
@@ -144,41 +143,48 @@ export function buildStarLayout(items) {
         z = Math.max(-2.0, Math.min(2.0, gaussian(rand) * 0.65 * thick));
       }
 
-      const ct = rand();
-      if (ct < 0.28) col = lerpColor(colPearl, colChampagne, rand());
-      else if (ct < 0.7) col = lerpColor(colChampagne, colRoseGold, rand());
-      else col = lerpColor(colRoseGold, colBlush, rand() * 0.8);
-
-      size = (onRim ? 0.96 : 0.76) + Math.pow(rand(), 2.8) * 0.72;
+      if (isFav) {
+        col = colFavGold;
+        size = 1.75 + rand() * 0.35;
+      } else {
+        const ct = rand();
+        if (ct < 0.28) col = lerpColor(colPearl, colChampagne, rand());
+        else if (ct < 0.7) col = lerpColor(colChampagne, colRoseGold, rand());
+        else col = lerpColor(colRoseGold, colBlush, rand() * 0.8);
+        size = (onRim ? 0.96 : 0.76) + Math.pow(rand(), 2.8) * 0.72;
+      }
     } else {
-      // FULL EXPANSIVE 3D SKY — edge-to-edge starfield + gentle galactic enrichment
+      // Full expansive 3D sky enriched along the Milky Way river
       isHeart = 0.0;
       const skyPick = rand();
 
-      if (skyPick < 0.42) {
-        // Broad celestial sphere filling the entire viewport at every angle
-        const r = 44 + Math.pow(rand(), 0.72) * 150;
+      if (isFav) {
+        // Place favorite sky stars cleanly in the scenic mid-sky shell so they shine like named stars
+        const r = 34 + rand() * 58;
+        const az = (rand() - 0.5) * Math.PI * 1.65;
+        const elev = (rand() - 0.5) * 1.15;
+        x = Math.sin(az) * Math.cos(elev) * r;
+        y = Math.sin(elev) * r * 0.82;
+        z = -Math.cos(az) * Math.cos(elev) * r * 0.58 + (rand() - 0.5) * 44;
+      } else if (skyPick < 0.4) {
+        const r = 44 + Math.pow(rand(), 0.72) * 155;
         const theta = rand() * Math.PI * 2;
         const phi = Math.acos(2 * rand() - 1);
         x = r * Math.sin(phi) * Math.cos(theta);
         y = r * Math.cos(phi) * 0.92;
         z = r * Math.sin(phi) * Math.sin(theta);
-      } else if (skyPick < 0.76) {
-        // Enriched Milky Way ribbon of interactive photo stars streaming across the sky
-        const along = (rand() - 0.5) * 330;
-        const across = gaussian(rand) * 42;
-        const depth = gaussian(rand) * 60;
+      } else if (skyPick < 0.78) {
+        const along = (rand() - 0.5) * 340;
+        const across = gaussian(rand) * 40;
+        const depth = gaussian(rand) * 58;
         [x, y, z] = rotateXYZ(along, depth, across, GALAXY_TILT.rx, GALAXY_TILT.ry, GALAXY_TILT.rz);
         const dCore = Math.hypot(x, y, z);
         if (dCore < 28) {
           const push = 30 / Math.max(1, dCore);
-          x *= push;
-          y *= push;
-          z *= push;
+          x *= push; y *= push; z *= push;
         }
       } else {
-        // Mid/foreground depth stars that glide past as you zoom toward the heart
-        const r = 24 + Math.pow(rand(), 0.84) * 78;
+        const r = 24 + Math.pow(rand(), 0.84) * 80;
         const theta = rand() * Math.PI * 2;
         const phi = Math.acos(2 * rand() - 1);
         x = r * Math.sin(phi) * Math.cos(theta);
@@ -186,14 +192,18 @@ export function buildStarLayout(items) {
         z = r * Math.sin(phi) * Math.sin(theta);
       }
 
-      const ct = rand();
-      if (ct < 0.28) col = lerpColor(colOBlue, colIce, rand());
-      else if (ct < 0.52) col = lerpColor(colIce, colWhite, rand());
-      else if (ct < 0.72) col = lerpColor(colWhite, colCream, rand());
-      else if (ct < 0.86) col = lerpColor(colIce, colLavender, rand() * 0.8);
-      else col = lerpColor(colGold, colAmber, rand() * 0.72);
-
-      size = 0.78 + Math.pow(rand(), 2.2) * 1.48;
+      if (isFav) {
+        col = colFavGold;
+        size = 2.05 + rand() * 0.42;
+      } else {
+        const ct = rand();
+        if (ct < 0.28) col = lerpColor(colOBlue, colIce, rand());
+        else if (ct < 0.52) col = lerpColor(colIce, colWhite, rand());
+        else if (ct < 0.72) col = lerpColor(colWhite, colCream, rand());
+        else if (ct < 0.86) col = lerpColor(colIce, colLavender, rand() * 0.8);
+        else col = lerpColor(colGold, colAmber, rand() * 0.72);
+        size = 0.76 + Math.pow(rand(), 2.2) * 1.44;
+      }
     }
 
     positions[i3] = x;
@@ -223,16 +233,11 @@ export function buildStarLayout(items) {
   for (let i = 0; i < segCount; i++) {
     const a = curvePt((i / segCount) * Math.PI * 2);
     const b = curvePt(((i + 1) / segCount) * Math.PI * 2);
-    heartLines[segPtr++] = a[0];
-    heartLines[segPtr++] = a[1];
-    heartLines[segPtr++] = a[2];
-    heartLines[segPtr++] = b[0];
-    heartLines[segPtr++] = b[1];
-    heartLines[segPtr++] = b[2];
+    heartLines[segPtr++] = a[0]; heartLines[segPtr++] = a[1]; heartLines[segPtr++] = a[2];
+    heartLines[segPtr++] = b[0]; heartLines[segPtr++] = b[1]; heartLines[segPtr++] = b[2];
   }
   const heartLineVerts = heartLines.subarray(0, segPtr);
 
-  // Radiant golden Polaris North Star crowning the cleft of the heart
   const northStar = {
     x: 0.0,
     y: 8.3,
@@ -242,22 +247,25 @@ export function buildStarLayout(items) {
   };
 
   // =========================================================================
-  // REALISTIC MILKY WAY + STAR CLUSTERS (4,500 distant stars!)
+  // DEEP REALISTIC MILKY WAY + 7 OPEN/GLOBULAR CLUSTERS (6,000 distant stars!)
   // =========================================================================
   const clusterDefs = [
-    // 1. Pleiades-inspired sapphire-white open cluster (upper-left sky)
-    { az: -2.05, lat: 0.14, r: 245, spread: 0.055, count: 165, palette: "pleiades", haze: [112, 162, 255] },
-    // 2. Luminous golden globular cluster near the Milky Way core bulge
-    { az: -2.28, lat: -0.06, r: 265, spread: 0.042, count: 230, palette: "globular", haze: [255, 212, 152] },
-    // 3. Rosette / Lagoon dusty rose star-forming nursery in the galactic plane
-    { az: -1.62, lat: 0.02, r: 270, spread: 0.068, count: 165, palette: "nebula", haze: [228, 128, 172] },
-    // 4. Distant icy star cloud along the upper-right Milky Way arm
-    { az: -0.68, lat: 0.08, r: 255, spread: 0.072, count: 145, palette: "ice", haze: [138, 176, 255] },
-    // 5. Opposite-hemisphere lavender-pearl cluster so 360° orbiting stays rich
-    { az: 1.05, lat: -0.09, r: 260, spread: 0.062, count: 155, palette: "lavender", haze: [176, 148, 255] },
+    // Pleiades-like sapphire reflection cluster
+    { az: -2.02, lat: 0.14, r: 235, spread: 0.052, count: 210, palette: "pleiades", haze: [104, 168, 255] },
+    // Warm golden Sagittarius globular cluster
+    { az: -2.26, lat: -0.05, r: 255, spread: 0.04, count: 290, palette: "globular", haze: [255, 206, 138] },
+    // Lagoon / Trifid dusty-rose H-II emission cloud
+    { az: -1.66, lat: 0.02, r: 268, spread: 0.068, count: 215, palette: "nebula", haze: [232, 118, 166] },
+    // Subtle cyan/teal planetary reflection cloud along the core arm
+    { az: -2.56, lat: 0.06, r: 262, spread: 0.06, count: 165, palette: "teal", haze: [96, 198, 224] },
+    // Northern icy star cloud
+    { az: -0.72, lat: 0.09, r: 252, spread: 0.074, count: 185, palette: "ice", haze: [136, 178, 255] },
+    // Opposite-hemisphere lavender cloud
+    { az: 1.05, lat: -0.08, r: 260, spread: 0.065, count: 185, palette: "lavender", haze: [176, 146, 255] },
+    // Far golden star knot for full 360° depth
+    { az: 2.38, lat: 0.05, r: 270, spread: 0.052, count: 170, palette: "globular", haze: [248, 198, 146] },
   ];
 
-  // Convert cluster galactic coordinates into 3D world unit directions for haze rendering
   const clusterHalos = clusterDefs.map((cd) => {
     const cx = Math.cos(cd.az) * Math.cos(cd.lat);
     const cy = Math.sin(cd.lat);
@@ -271,8 +279,8 @@ export function buildStarLayout(items) {
     };
   });
 
-  const ambientCount = 1750;
-  const bandCount = 1890;
+  const ambientCount = 1980;
+  const bandCount = 2600;
   const clusterTotal = clusterDefs.reduce((s, c) => s + c.count, 0);
   const bgCount = ambientCount + bandCount + clusterTotal;
 
@@ -284,12 +292,8 @@ export function buildStarLayout(items) {
   let ptr = 0;
   const writeBg = (bx, by, bz, c, sz, ph) => {
     const i3 = ptr * 3;
-    bgPositions[i3] = bx;
-    bgPositions[i3 + 1] = by;
-    bgPositions[i3 + 2] = bz;
-    bgColors[i3] = c[0];
-    bgColors[i3 + 1] = c[1];
-    bgColors[i3 + 2] = c[2];
+    bgPositions[i3] = bx; bgPositions[i3 + 1] = by; bgPositions[i3 + 2] = bz;
+    bgColors[i3] = c[0]; bgColors[i3 + 1] = c[1]; bgColors[i3 + 2] = c[2];
     bgSizes[ptr] = sz;
     bgPhases[ptr] = ph;
     ptr++;
@@ -297,7 +301,7 @@ export function buildStarLayout(items) {
 
   // A) Full-sphere distant ambient stars
   for (let i = 0; i < ambientCount; i++) {
-    const r = 215 + rand() * 210;
+    const r = 205 + rand() * 240;
     const theta = rand() * Math.PI * 2;
     const phi = Math.acos(2 * rand() - 1);
     const bx = r * Math.sin(phi) * Math.cos(theta);
@@ -309,24 +313,22 @@ export function buildStarLayout(items) {
       : tint < 0.78
         ? lerpColor(colWhite, colCream, rand())
         : lerpColor(colCream, colAmber, rand() * 0.7);
-    const sz = 0.28 + Math.pow(rand(), 3.4) * 1.15;
-    writeBg(bx, by, bz, c, sz, rand() * Math.PI * 2);
+    writeBg(bx, by, bz, c, 0.25 + Math.pow(rand(), 3.6) * 1.15, rand() * Math.PI * 2);
   }
 
-  // B) Dense realistic Milky Way galactic band (with core bulge concentration + subtle dark rift!)
+  // B) Deep multi-depth Milky Way galactic river with Great Rift dust lanes
   for (let i = 0; i < bandCount; i++) {
-    const r = 225 + rand() * 195;
-    // Slight angular clustering around the galactic center (az ≈ -2.18 rad)
-    const towardCore = rand() < 0.42;
-    const az = towardCore
-      ? -2.18 + gaussian(rand) * 0.62
-      : rand() * Math.PI * 2;
+    // 3 distinct radial shells (near arm 185, spine 250, far rim 340) for genuine 3D parallax!
+    const layer = rand();
+    const r = layer < 0.22 ? 175 + rand() * 40 : layer < 0.72 ? 225 + rand() * 65 : 300 + rand() * 110;
+    const towardCore = rand() < 0.46;
+    const az = towardCore ? -2.18 + gaussian(rand) * 0.56 : rand() * Math.PI * 2;
+    let lat = gaussian(rand) * (towardCore ? 0.14 : 0.115);
 
-    let lat = gaussian(rand) * (towardCore ? 0.145 : 0.12);
-    // Subtle dark dust rift lane carving off-center inside the core region
-    const riftWave = Math.sin(az * 3.0 + 0.8) * 0.025;
-    if (Math.abs(lat - riftWave) < 0.022 && Math.cos(az + 2.18) > 0.15 && rand() < 0.62) {
-      lat += (lat >= riftWave ? 1 : -1) * (0.035 + rand() * 0.08);
+    // Barnard dark dust rift carving sharply down the core spine
+    const riftWave = Math.sin(az * 3.1 + 0.8) * 0.028 + Math.sin(az * 6.5) * 0.012;
+    if (Math.abs(lat - riftWave) < 0.026 && Math.cos(az + 2.18) > 0.1 && rand() < 0.72) {
+      lat += (lat >= riftWave ? 1 : -1) * (0.042 + rand() * 0.09);
     }
 
     const gx = Math.cos(az) * Math.cos(lat) * r;
@@ -334,58 +336,51 @@ export function buildStarLayout(items) {
     const gz = Math.sin(az) * Math.cos(lat) * r;
     const [bx, by, bz] = rotateXYZ(gx, gy, gz, GALAXY_TILT.rx, GALAXY_TILT.ry, GALAXY_TILT.rz);
 
-    const coreProximity = Math.max(0, Math.cos(az + 2.18));
+    const coreProx = Math.max(0, Math.cos(az + 2.18));
     const tint = rand();
     let c;
-    if (coreProximity > 0.45 && tint < 0.56) {
-      c = lerpColor(colCream, colGold, rand() * 0.82);
-    } else if (tint < 0.52) {
-      c = lerpColor(colOBlue, colIce, rand());
-    } else if (tint < 0.8) {
-      c = lerpColor(colIce, colLavender, rand() * 0.72);
-    } else {
-      c = lerpColor(colWhite, colChampagne, rand() * 0.85);
-    }
-    const sz = 0.24 + Math.pow(rand(), 3.6) * (0.98 + coreProximity * 0.42);
-    writeBg(bx, by, bz, c, sz, rand() * Math.PI * 2);
+    if (coreProx > 0.42 && tint < 0.6) c = lerpColor(colCream, colAmber, rand() * 0.75);
+    else if (tint < 0.5) c = lerpColor(colOBlue, colIce, rand());
+    else if (tint < 0.78) c = lerpColor(colIce, colLavender, rand() * 0.72);
+    else c = lerpColor(colWhite, colChampagne, rand() * 0.85);
+    writeBg(bx, by, bz, c, 0.22 + Math.pow(rand(), 3.8) * (0.98 + coreProx * 0.46), rand() * Math.PI * 2);
   }
 
   // C) Open & globular star clusters embedded along the Milky Way
   for (const cd of clusterDefs) {
     for (let i = 0; i < cd.count; i++) {
-      // Globulars concentrate sharply at center; open clusters are airier
-      const radialTight = cd.palette === "globular" ? Math.pow(rand(), 1.8) : Math.pow(rand(), 0.9);
-      const az = cd.az + gaussian(rand) * cd.spread * (0.35 + radialTight);
-      const lat = cd.lat + gaussian(rand) * cd.spread * 0.82 * (0.35 + radialTight);
-      const r = cd.r + gaussian(rand) * 14;
+      const tight = cd.palette === "globular" ? Math.pow(rand(), 2.0) : Math.pow(rand(), 0.92);
+      const az = cd.az + gaussian(rand) * cd.spread * (0.3 + tight);
+      const lat = cd.lat + gaussian(rand) * cd.spread * 0.84 * (0.3 + tight);
+      const r = cd.r + gaussian(rand) * 16;
       const gx = Math.cos(az) * Math.cos(lat) * r;
       const gy = Math.sin(lat) * r;
       const gz = Math.sin(az) * Math.cos(lat) * r;
       const [bx, by, bz] = rotateXYZ(gx, gy, gz, GALAXY_TILT.rx, GALAXY_TILT.ry, GALAXY_TILT.rz);
 
       let c;
-      if (cd.palette === "pleiades") c = lerpColor([0.62, 0.82, 1.0], [0.95, 0.98, 1.0], rand());
-      else if (cd.palette === "globular") c = lerpColor([1.0, 0.78, 0.52], [1.0, 0.96, 0.86], rand());
-      else if (cd.palette === "nebula") c = lerpColor([1.0, 0.68, 0.8], [0.98, 0.94, 0.98], rand());
+      if (cd.palette === "pleiades") c = lerpColor([0.6, 0.82, 1.0], [0.95, 0.98, 1.0], rand());
+      else if (cd.palette === "globular") c = lerpColor([1.0, 0.78, 0.48], [1.0, 0.96, 0.86], rand());
+      else if (cd.palette === "nebula") c = lerpColor([1.0, 0.64, 0.78], [0.98, 0.94, 0.98], rand());
+      else if (cd.palette === "teal") c = lerpColor([0.58, 0.9, 1.0], [0.92, 0.98, 1.0], rand());
       else if (cd.palette === "lavender") c = lerpColor([0.74, 0.68, 1.0], [0.96, 0.94, 1.0], rand());
       else c = lerpColor([0.72, 0.86, 1.0], [1.0, 0.98, 0.94], rand());
 
-      const isBrightMember = i < 8;
-      const sz = isBrightMember ? 0.95 + rand() * 0.65 : 0.25 + Math.pow(rand(), 2.8) * 0.78;
+      const sz = i < 10 ? 0.95 + rand() * 0.72 : 0.22 + Math.pow(rand(), 3.0) * 0.78;
       writeBg(bx, by, bz, c, sz, rand() * Math.PI * 2);
     }
   }
 
-  // Foreground drifting dust motes for dreamy parallax when orbiting/zooming
-  const dustCount = 96;
+  // Foreground drifting dust motes for strong 3D parallax depth
+  const dustCount = 132;
   const dustPositions = new Float32Array(dustCount * 3);
   const dustPhases = new Float32Array(dustCount);
   for (let i = 0; i < dustCount; i++) {
-    const r = 18 + rand() * 88;
+    const r = 16 + rand() * 98;
     const theta = rand() * Math.PI * 2;
     const phi = Math.acos(2 * rand() - 1);
     dustPositions[i * 3] = r * Math.sin(phi) * Math.cos(theta);
-    dustPositions[i * 3 + 1] = r * Math.cos(phi) * 0.78;
+    dustPositions[i * 3 + 1] = r * Math.cos(phi) * 0.8;
     dustPositions[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
     dustPhases[i] = rand() * Math.PI * 2;
   }
@@ -397,6 +392,7 @@ export function buildStarLayout(items) {
     phases,
     groups,
     years,
+    favs,
     heartLineVerts,
     heartLineCount: Math.floor(segPtr / 3),
     northStar,
